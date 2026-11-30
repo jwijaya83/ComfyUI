@@ -262,15 +262,16 @@ def build_workflow(
 
     # A frame of TWO LEADS, each with their own LoRA (ai-chat v1.1.4 backlog #12, comfy_extras/nodes_krea2_regional_lora.py):
     # `regions` = [{ loraName, loraStrength, positive }], one a person in the order of the regional node's masks (the
-    # template's left half, then its right), each LoRA and prompt into that region's inputs. A job that doesn't name
-    # every region is refused: the template's own test people would be drawn instead.
+    # template's left half, then its right), each LoRA and prompt into that region's inputs. A region with no loraName is
+    # a side character beside a lead (backlog #134): no LoRA, their look as its prompt. A job that doesn't name every
+    # region is refused: the template's own test people would be drawn instead.
     regional = meta.get("regionalNode")
     if regional in workflow:
         nodes = meta["regionPromptNodes"]
         if len(regions or []) != len(nodes):
             raise ValueError(f"Workflow '{safe}' draws {len(nodes)} people with their own LoRAs; the job named {len(regions or [])}.")
         for i, (r, node) in enumerate(zip(regions, nodes), 1):
-            workflow[regional]["inputs"].update({f"lora_{i}": r["loraName"], f"strength_{i}": float(r.get("loraStrength", 1))})
+            workflow[regional]["inputs"].update({f"lora_{i}": r.get("loraName") or "None", f"strength_{i}": float(r.get("loraStrength", 1))})
             workflow[node]["inputs"]["text"] = r["positive"]
 
     # REFMODS (ai-chat milestone D, custom_nodes/aichat_refmod): a reference's prepared pixels
@@ -495,6 +496,8 @@ if __name__ == "__main__":
             raise AssertionError("a frame of two must name both")
         except ValueError:
             pass
+    side = build_workflow(name=duo, prompt="F", regions=[pair[0], {"loraName": None, "loraStrength": 0, "positive": "a grey man"}])["82"]["inputs"]
+    assert (side["lora_1"], side["lora_2"], side["strength_2"]) == ("a.safetensors", "None", 0.0), "a side character has no LoRA"
     assert "82" not in fr and build_workflow(name="krea2_story_frame", prompt="F", regions=pair) == build_workflow(name="krea2_story_frame", prompt="F"), \
         "a frame of one ignores regions"
     plate = build_workflow(name="krea2_story_plate", prompt="E")

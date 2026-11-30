@@ -91,3 +91,36 @@ def test_end_to_end_and_eject():
     st = hooks[0].state  # arm every gate: a hook still wired in would now change the output
     st.gates, st.text_on = [None] + [torch.ones(1, sum(lengths) + 6 * 10, 1, device=dev)] * 2, 1
     assert torch.equal(root(x, t, ctx), bare)
+
+
+def test_a_person_without_a_lora():
+    """A side character (LoRA None): no hooks of their own, still masked to their region every block; with the lead's
+    LoRA at zero the mask alone still binds each prompt to its half (the picture isn't the bare model's)."""
+    root = tiny_krea2()
+    lengths = [3, 2, 2]
+    x = torch.randn(1, 16, 12, 20, device=dev)
+    t = torch.tensor([0.5], device=dev)
+    ctx = torch.randn(1, sum(lengths), 3 * 64, device=dev)
+    left, right = torch.zeros(96, 160), torch.zeros(96, 160)
+    left[:, :80], right[:, 80:] = 1, 1
+    layers = [(name, mod) for name, mod in root.named_modules() if isinstance(mod, torch.nn.Linear) and name.startswith("blocks.")]
+
+    def run(strength):
+        lead = [(mod, lora_for(mod), True) for _, mod in layers]
+        hooks, wrapper, attn_patch = regional(root, [(lead, strength, left), ([], 1.0, right)], lengths, 1.0)
+        masked = []
+        opts = {"wrappers": {WrappersMP.DIFFUSION_MODEL: {KEY: [wrapper]}},
+                "patches": {"attn1_patch": [lambda *a, **k: masked.append(attn_patch(*a, **k)) or masked[-1]]}}
+        for hk in hooks:
+            hk.inject()
+        try:
+            return root(x, t, ctx, transformer_options=opts), hooks, masked
+        finally:
+            for hk in reversed(hooks):
+                hk.eject()
+
+    out, hooks, masked = run(1.0)
+    assert all(h.person == 1 for h in hooks if isinstance(h, GatedHook)) and len(hooks) == len(layers) + 1
+    assert torch.isfinite(out).all() and len(masked) == 2 and all("attn_mask" in r for r in masked)
+    plain, _, _ = run(0.0)
+    assert not torch.allclose(out, plain) and not torch.allclose(plain, root(x, t, ctx)), "the mask alone changes the picture"

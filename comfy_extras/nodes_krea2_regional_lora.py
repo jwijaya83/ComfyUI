@@ -37,7 +37,11 @@ it for half the steps scores the same. Warm, a picture takes ~13 s where one LoR
 film shots with shaped masks (a shallow-focus close-up with a figure behind, over the shoulder, profiles
 face to face, an extreme wide, a night chase in rain, through a windshield, up a staircase, a slow dance),
 3 seeds each: likeness .44 either way, the other's face .19 stacked against .09.
-Where it goes next: ai-chat docs/v1.1.4/BacklogFeatures.md #12.
+A person's LoRA may be None: a side character with no LoRA, kept to their half by their own prompt and the attention mask
+alone, and out of the other person's LoRA. Alina's LoRA over the whole picture drew Jostein beside her as a generic old
+man (ArcFace .27 to his sheet, 4 seeds); with her LoRA on her half and his look as the other half's prompt, .445, as like
+him as when he is drawn alone (.43).
+Where it goes next: ai-chat docs/v1.1.4/BacklogFeatures.md #12 and #134.
 
 tests-unit/comfy_extras_test/nodes_krea2_regional_lora_test.py checks a gate against a merged LoRA, the token
 order against Krea 2's patchify, the mask's rules, and that ejecting leaves the model exactly as it was. It
@@ -218,7 +222,7 @@ def adapters_of(model, lora_name):
 class Krea2RegionalLoRA:
     @classmethod
     def INPUT_TYPES(cls):
-        loras = folder_paths.get_filename_list("loras")
+        loras = ["None"] + folder_paths.get_filename_list("loras")  # None: a person bound by their prompt and region alone
         strength = ("FLOAT", {"default": 1.0, "min": -10.0, "max": 10.0, "step": 0.01})
         return {"required": {
             "model": ("MODEL",),
@@ -241,7 +245,8 @@ class Krea2RegionalLoRA:
         if not isinstance(root, SingleStreamDiT):
             raise ValueError(f"{KEY} is for Krea 2, not {type(root).__name__}")
         conds = [base[0][0], prompt_1[0][0], prompt_2[0][0]]
-        people = [(adapters_of(model, lora_1), strength_1, mask_1), (adapters_of(model, lora_2), strength_2, mask_2)]
+        people = [([] if lora == "None" else adapters_of(model, lora), s, m)
+                  for lora, s, m in ((lora_1, strength_1, mask_1), (lora_2, strength_2, mask_2))]
         hooks, wrapper, attn_patch = regional(root, people, [c.shape[1] for c in conds], mask_until)
 
         def inject(_):
