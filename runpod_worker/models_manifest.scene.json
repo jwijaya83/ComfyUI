@@ -1,35 +1,5 @@
 [
   {
-    "repo_id": "Comfy-Org/Krea-2",
-    "filename": "diffusion_models/krea2_turbo_int8_convrot.safetensors",
-    "target": "diffusion_models/krea2_turbo_int8_convrot.safetensors",
-    "note": "Krea 2 Turbo, int8 convrot (~13.5GB). UNETLoader 54 in krea2_image_creator. Every Krea 2 picture: LTX first frames, place pictures, character sheets, photo replies."
-  },
-  {
-    "repo_id": "Comfy-Org/Krea-2",
-    "filename": "text_encoders/qwen3vl_4b_fp8_scaled.safetensors",
-    "target": "text_encoders/qwen3vl_4b_fp8_scaled.safetensors",
-    "note": "Krea 2's Qwen3-VL 4B text encoder, fp8 (~5.2GB). CLIPLoader 69 (type krea2) in krea2_image_creator."
-  },
-  {
-    "repo_id": "Comfy-Org/Krea-2",
-    "filename": "vae/qwen_image_vae.safetensors",
-    "target": "vae/qwen_image_vae.safetensors",
-    "note": "Krea 2's VAE (~0.3GB). VAELoader 55 in krea2_image_creator."
-  },
-  {
-    "repo_id": "jwijaya17/aichat",
-    "filename": "ultra_real_krea2_v2.safetensors",
-    "target": "loras/ultra_real_krea2_v2.safetensors",
-    "note": "Realism LoRA (~0.2GB), fixed at 0.5 in the template (LoraLoaderModelOnly 71). Uploaded to the model repo by hand (plan step P2)."
-  },
-  {
-    "repo_id": "jwijaya17/aichat",
-    "filename": "krea2_yunaKoharu_yunaxkoharuz_young_woman.safetensors",
-    "target": "loras/krea2_yunaKoharu_yunaxkoharuz_young_woman.safetensors",
-    "note": "PERSONA: Yuna Koharu's Krea 2 LoRA (~0.2GB), loraNode 57. The template's strength is 0 (off); a job switches her on with loraStrength (video_config.krea2.strength) when she is in the picture. Uploaded by hand (plan step P2)."
-  },
-  {
     "repo_id": "smhfacct/Minimax-H3-fl2va-ref2va-hybrid-models",
     "filename": "minimax_h3_hybrid_fl2va_ref2va_b30-49-int8.safetensors",
     "target": "diffusion_models/minimax_h3_hybrid_fl2va_ref2va_b30-49-int8.safetensors",
@@ -37,9 +7,9 @@
   },
   {
     "repo_id": "Comfy-Org/MiniMax-H3",
-    "filename": "text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
-    "target": "text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
-    "note": "H3's Qwen3-VL 32B text encoder, int8 convrot (~27.1GB). CLIPLoader 128 (type minimax) in minimax_h3_r2v_hybrid. It also reads the reference pictures."
+    "filename": "text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+    "target": "text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+    "note": "H3's Qwen3-VL 32B text encoder, nvfp4 AWQ (~15.7GB; the owner's pick 2026-11-22, sharper than int8 and native FP4 on a 5090, emulated on Ada). CLIPLoader 128 (type minimax) in minimax_h3_r2v_hybrid. It also reads the reference pictures."
   },
   {
     "repo_id": "Comfy-Org/MiniMax-H3",
@@ -58,5 +28,29 @@
     "filename": "minimax_h3_turbo_v4_step600_ema_pruned_comfyui.safetensors",
     "target": "loras/minimax_h3_turbo_v4_step600_ema_pruned_comfyui.safetensors",
     "note": "H3's Lightning (turbo) LoRA (~0.6GB), LoraLoaderModelOnly 145, switched on by 146: 6 steps instead of 20. A community release: mirror it into jwijaya17/aichat if the endpoint shouldn't depend on that repo."
+  },
+  {
+    "repo_id": "jwijaya17/aichat",
+    "filename": "h3_songHye_songkyexho_young_woman.safetensors",
+    "target": "loras/h3_songHye_songkyexho_young_woman.safetensors",
+    "note": "PERSONA: Song Hye's H3 LoRA (~0.16GB), LoraLoaderModelOnly 160 in minimax_h3_lora+r2v_hybrid (God mode, ai-chat v1.1.2); a job sets its name and strength (video_config.h3). Uploaded to the model repo by hand (ai-chat v1.1.2 plan step G0)."
+  },
+  {
+    "repo_id": "Comfy-Org/MiniMax-Music-3",
+    "filename": "diffusion_models/minimax_music3_dit_int8_convrot.safetensors",
+    "target": "diffusion_models/minimax_music3_dit_int8_convrot.safetensors",
+    "note": "MiniMax Music 3's DiT, int8 convrot (~2.5GB). UNETLoader 6 in minimax_music3_narration (God mode's narration, ai-chat v1.1.2). The blueprint names the fp16 file; this is the one on disk."
+  },
+  {
+    "repo_id": "Comfy-Org/MiniMax-Music-3",
+    "filename": "text_encoders/minimax_music3_text_encoder_pruned_int8_convrot.safetensors",
+    "target": "text_encoders/minimax_music3_text_encoder_pruned_int8_convrot.safetensors",
+    "note": "Music 3's text encoder, pruned int8 convrot (~9.2GB). CLIPLoader 3 (type minimax) in minimax_music3_narration: it writes the acoustic sequence from the caption and the script."
+  },
+  {
+    "repo_id": "Comfy-Org/MiniMax-Music-3",
+    "filename": "vae/minimax_music3_dav.safetensors",
+    "target": "vae/minimax_music3_dav.safetensors",
+    "note": "Music 3's audio VAE (~0.2GB). VAELoader 7 in minimax_music3_narration."
   }
 ]

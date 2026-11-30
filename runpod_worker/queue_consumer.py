@@ -10,14 +10,12 @@ the work is simply picked up by whoever is left.
   Priority      render:high is read before render:low on every pass (paid/admin lane
                 first); when everything is idle we BLOCK across all lanes so the loop
                 doesn't spin.
-  At-least-once A job stays in the group's pending list until XACK, which happens
-                AFTER the render. process_job is crash-safe (it reports `failed` on its
-                own exhaustion and returns), so the only redelivery path is a real
-                worker crash before the ACK — and render_jobs + idempotency_key make
-                that safe.
-  Crash recovery XAUTOCLAIM reclaims jobs idle longer than RENDER_VISIBILITY_MS (a dead
-                worker). Past RENDER_MAX_DELIVERIES a poison job is dead-lettered to
-                render:dead and marked failed, so the UI never hangs on it.
+  At-least-once A job stays in the group's pending list until render-plane has its
+                terminal report (process_job's on_settled). Only then is it ACKed and
+                deleted, so a stream holds only what is still waiting or running.
+  Crash recovery Nothing here: render-plane's render_jobs row is the queue. A worker that
+                dies stops heartbeating, and render-plane's sweep sends the job again from
+                its row, up to RENDER_MAX_ATTEMPTS (ai-chat render-plane reaper.js).
   Concurrency   RENDER_CONCURRENCY jobs at a time (keep at 1 per GPU). The GLOBAL render
                 ceiling is (instances) x RENDER_CONCURRENCY; demand above it waits in
                 the stream — latency, not cost.
@@ -30,9 +28,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 import config
-from reporter import report
-
-_RECLAIM_INTERVAL_S = 30
+import storage
 
 
 def _stream_for(lane):
@@ -91,13 +87,17 @@ def start_consumer(process_job):
     # MUST be unique per instance: every container is PID 1, so pid alone collides.
     consumer_name = os.environ.get("CONSUMER_NAME") or f"{config.WORKER_ID}-{socket.gethostname()}-{os.getpid()}"
 
-    # Ensure the group exists on each lane (MKSTREAM creates an empty stream).
-    for lane in config.RENDER_LANES:
-        try:
-            client.xgroup_create(_stream_for(lane), config.RENDER_GROUP, id="$", mkstream=True)
-        except redis_lib.exceptions.ResponseError as e:
-            if "BUSYGROUP" not in str(e):
-                raise
+    def ensure_groups():
+        """The group on each lane (MKSTREAM creates an empty stream). From "0": every entry in
+        a stream is a job still waiting, so a group made late must still deliver what is there."""
+        for lane in config.RENDER_LANES:
+            try:
+                client.xgroup_create(_stream_for(lane), config.RENDER_GROUP, id="0", mkstream=True)
+            except redis_lib.exceptions.ResponseError as e:
+                if "BUSYGROUP" not in str(e):
+                    raise
+
+    ensure_groups()
 
     print(
         f"comfy-worker '{config.WORKER_ID}' consuming [{', '.join(config.RENDER_LANES)}] "
@@ -110,88 +110,29 @@ def start_consumer(process_job):
     pool = ThreadPoolExecutor(max_workers=config.RENDER_CONCURRENCY, thread_name_prefix="render")
 
     def run(lane, entry_id, fields):
-        """Render one entry, then ACK. Any failure inside process_job has already been
-        reported as `failed`, so the ACK is unconditional — a job we can't parse must not
-        be redelivered forever."""
+        """Render one entry. Its slot frees when the file is queued for upload; the ACK waits
+        for render-plane to have its report. A job we can't parse is ACKed at once, or it
+        would sit in the stream forever."""
         slots.take()
+
+        def ack():
+            try:
+                client.xack(_stream_for(lane), config.RENDER_GROUP, entry_id)
+                client.xdel(_stream_for(lane), entry_id)
+            except Exception as e:  # noqa: BLE001 - the job is finished, the entry is only clutter
+                print(f"[consumer] couldn't ack {lane} {entry_id}: {e}", flush=True)
 
         def task():
             try:
                 job, _ = _job_from(fields)
-                process_job(job)
+                process_job(job, on_settled=ack)
             except Exception as e:  # noqa: BLE001 - never let one job kill the loop
                 print(f"[consumer] {lane} {entry_id}: {e}", flush=True)
+                ack()
             finally:
-                try:
-                    client.xack(_stream_for(lane), config.RENDER_GROUP, entry_id)
-                except Exception:  # noqa: BLE001 - visibility timeout covers a missed ACK
-                    pass
                 slots.give_back()
 
         pool.submit(task)
-
-    def deliveries_for(stream, entry_id):
-        """How many times this entry has been delivered (the poison-job counter)."""
-        try:
-            pending = client.xpending_range(stream, config.RENDER_GROUP, min=entry_id, max=entry_id, count=1)
-            if pending:
-                return int(pending[0].get("times_delivered") or 1)
-        except Exception:  # noqa: BLE001
-            pass
-        return 1
-
-    def dead_letter(lane, stream, entry_id, fields, deliveries):
-        raw = (fields or {}).get("job") or ""
-        try:
-            client.xadd(config.RENDER_DEAD_STREAM, {"lane": lane, "origId": str(entry_id), "job": raw})
-        except Exception:  # noqa: BLE001
-            pass
-        try:
-            client.xack(stream, config.RENDER_GROUP, entry_id)
-        except Exception:  # noqa: BLE001
-            pass
-        try:
-            job_id = json.loads(raw).get("jobId")
-            if job_id:
-                report({
-                    "jobId": job_id,
-                    "status": "failed",
-                    "error": f"dead-lettered after {deliveries} delivery attempts",
-                })
-        except Exception:  # noqa: BLE001 - best effort
-            pass
-        print(f"[consumer] ☠ dead-letter {lane} {entry_id} after {deliveries} deliveries", flush=True)
-
-    def reclaim(available):
-        """Take over jobs whose owning consumer died (idle > visibility timeout)."""
-        for lane in config.RENDER_LANES:
-            if available <= 0:
-                break
-            stream = _stream_for(lane)
-            try:
-                res = client.xautoclaim(
-                    stream, config.RENDER_GROUP, consumer_name,
-                    min_idle_time=config.RENDER_VISIBILITY_MS, start_id="0-0", count=available,
-                )
-            except Exception:  # noqa: BLE001 - stream/group not there yet
-                continue
-            # Redis 7 returns (next_cursor, messages, deleted); Redis 6 omits the third.
-            entries = res[1] if isinstance(res, (list, tuple)) and len(res) > 1 else []
-            for entry_id, fields in entries or []:
-                if available <= 0:
-                    break
-                if not fields:  # entry deleted since it was pended
-                    try:
-                        client.xack(stream, config.RENDER_GROUP, entry_id)
-                    except Exception:  # noqa: BLE001
-                        pass
-                    continue
-                deliveries = deliveries_for(stream, entry_id)
-                if deliveries > config.RENDER_MAX_DELIVERIES:
-                    dead_letter(lane, stream, entry_id, fields, deliveries)
-                else:
-                    run(lane, entry_id, fields)
-                    available -= 1
 
     def read_new(count):
         """High lane first (non-blocking); if every lane is empty, block across all."""
@@ -213,18 +154,12 @@ def start_consumer(process_job):
             return None
         return [(stream[len(config.QUEUE_STREAM_PREFIX) + 1:], entries) for stream, entries in res]
 
-    last_reclaim = 0.0
     while True:
         try:
             available = slots.free
-            if available <= 0:
+            # Uploads that can't land: rendering more would only fill memory.
+            if available <= 0 or storage.pending() >= config.UPLOAD_QUEUE_MAX:
                 time.sleep(0.05)
-                continue
-
-            now = time.time()
-            if now - last_reclaim > _RECLAIM_INTERVAL_S:
-                last_reclaim = now
-                reclaim(available)
                 continue
 
             batches = read_new(available)
@@ -236,3 +171,6 @@ def start_consumer(process_job):
         except Exception as e:  # noqa: BLE001 - a broker blip must not kill the worker
             print(f"[consumer] loop error: {e}", flush=True)
             time.sleep(1)
+            # A Redis that was wiped has lost the groups too.
+            if "NOGROUP" in str(e):
+                ensure_groups()

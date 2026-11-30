@@ -44,7 +44,7 @@ from comfy_client import (  # noqa: E402
 )
 from gpu_lease import free_ollama, gpu_lease
 from mock import render_mock  # noqa: E402
-from reporter import log_config, report  # noqa: E402
+from reporter import log_config, report, report_final, start_heartbeat, stop_heartbeat  # noqa: E402
 from workflow_builder import build_workflow  # noqa: E402
 
 COMFY_READY_TIMEOUT = int(os.environ.get("COMFY_READY_TIMEOUT", "300"))
@@ -94,6 +94,12 @@ def _resolve_assets(job):
             origin = f"seed {seed_id}"
         source_video = upload_video(data, filename=f"seed_{job.get('sourceSeedId', 'src')}.mp4")
         print(f"↺ job {job_id} latent-injects {origin} -> {source_video}", flush=True)
+        # ltx2.5_seed_injection (ai-chat 2026-11-09): the reuse also opens on a frame of its own,
+        # sent by url. latent_injection is never sent one, so it never fetches the persona's.
+        if use_ref and job.get("referenceImageUrl"):
+            fname = job.get("referenceImageFilename") or "reference.png"
+            reference_image = upload_image(_download(job["referenceImageUrl"]), filename=fname)
+            report({"jobId": job_id, "status": "running", "referenceImage": fname})
     elif job.get("personaReferenceUrl") or job.get("personaReference"):
         # Seed generation: condition on the persona's own picture (the IC-LoRA sheet).
         slug = job.get("personaReference") or "persona"
@@ -140,11 +146,18 @@ def _upload_ref_images(job, key="refImages"):
             refmods.append(None)
             print(f"⚠ job {job.get('jobId')}: refmod {refmod.get('name')} not fetched, encoding instead: {e}", flush=True)
     if names:
-        what = {"refImages": "picture", "refVideos": "video"}[key]
+        what = {"refImages": "picture", "refVideos": "video", "refAudios": "voice"}[key]
         with_refmods = sum(1 for r in refmods if r)
         print(f"↺ job {job.get('jobId')} has {len(names)} reference {what}(s): {', '.join(names)}"
               f"{f' ({with_refmods} with a refmod)' if with_refmods else ''}", flush=True)
     return names, refmods
+
+
+def _upload_guide(job, key):
+    """An audio take's guide (`guideImage: { url, name }`, ai-chat v1.1.4): the frame it starts on,
+    uploaded under its own name."""
+    ref = job.get(key)
+    return upload_image(_download(ref["url"]), filename=os.path.basename(str(ref["name"]))) if ref else None
 
 
 def _render_comfy(job, on_progress):
@@ -152,6 +165,7 @@ def _render_comfy(job, on_progress):
     # A job with reference pictures takes them INSTEAD of the one conditioning input.
     ref_images, image_refmods = _upload_ref_images(job)
     ref_videos, video_refmods = _upload_ref_images(job, "refVideos")
+    ref_audios, _ = _upload_ref_images(job, "refAudios")  # an audio take's voices (<Audio k> order), a picture take's approved audio
     reference_image, source_video, use_ref = (None, None, False) if ref_images else _resolve_assets(job)
 
     workflow = build_workflow(
@@ -171,6 +185,12 @@ def _render_comfy(job, on_progress):
         ref_images=ref_images,
         ref_videos=ref_videos,
         refmods={"image": image_refmods, "video": video_refmods},
+        caption=job.get("caption"),
+        ref_audios=ref_audios,
+        guide_image=_upload_guide(job, "guideImage"),
+        shot_size=job.get("shotSize"),
+        shot_angle=job.get("shotAngle"),
+        regions=job.get("regions"),
     )
 
     prompt_id, client_id = submit_prompt(workflow)
@@ -251,11 +271,31 @@ def _cost_fields(gpu_seconds, cold_start):
     return fields
 
 
-def process_job(job, rp_event=None):
-    """Render one job with internal retry, then report the terminal status. NEVER raises:
-    on exhaustion it reports `failed` and returns, so an intake can ACK unconditionally."""
+def process_job(job, rp_event=None, on_settled=None):
+    """Render one job with internal retry, hand the file to the upload queue, and report the
+    terminal status. NEVER raises: on exhaustion it reports `failed` and returns.
+
+    `on_settled` runs once render-plane has that report (the redis intake's ACK), and this returns
+    as soon as the file is queued, so the GPU can start on the next job. With no `on_settled` this
+    waits for the report: a RunPod worker may be taken away the moment its handler returns."""
     job_id = job.get("jobId")
-    report({"jobId": job_id, "status": "running"})
+    result = {"jobId": job_id}
+    settled = threading.Event()
+
+    def settle(**outcome):
+        stop_heartbeat(job_id)
+        result.update(outcome)
+        if on_settled:
+            on_settled()
+        settled.set()
+
+    # A job sent again after its first worker went quiet may have finished since: no GPU for it.
+    finished = report({"jobId": job_id, "status": "running"}).get("finished")
+    if finished:
+        print(f"⃠ job {job_id} has already finished ({finished}): not rendering it", flush=True)
+        settle(status=finished)
+        return result
+    start_heartbeat(job_id)
     cold_start = _claim_cold_start()
     # GPU time across every attempt: a render that failed twice before succeeding billed
     # all three, and a render that never succeeded still billed us.
@@ -289,13 +329,19 @@ def process_job(job, rp_event=None):
             # for an admin seed render it server-side-copies the object into video-seed
             # and reclaims this one (seedService.mirrorCompletedSeedRender).
             ext = os.path.splitext(produced)[1].lower() or ".mp4"
-            output_url = storage.save_output(buffer, f"chat_{job_id}{ext}")
-            report({
-                "jobId": job_id, "status": "completed", "outputUrl": output_url,
-                **_cost_fields(gpu_seconds, cold_start),
-            })
-            print(f"✓ job {job_id} completed -> {output_url}", flush=True)
-            return {"jobId": job_id, "status": "completed", "outputUrl": output_url}
+
+            def uploaded(output_url):
+                report_final({
+                    "jobId": job_id, "status": "completed", "outputUrl": output_url,
+                    **_cost_fields(gpu_seconds, cold_start),
+                })
+                print(f"✓ job {job_id} completed -> {output_url}", flush=True)
+                settle(status="completed", outputUrl=output_url)
+
+            storage.deliver(buffer, f"chat_{job_id}{ext}", uploaded)
+            if not on_settled:
+                settled.wait()
+            return result
         except Exception as e:  # noqa: BLE001 - retry then report failed
             last_err = e
             kind = f" ({e.kind})" if getattr(e, "kind", None) else ""
@@ -308,9 +354,10 @@ def process_job(job, rp_event=None):
                 break
 
     msg = str(last_err)
-    report({"jobId": job_id, "status": "failed", "error": msg, **_cost_fields(gpu_seconds, cold_start)})
+    report_final({"jobId": job_id, "status": "failed", "error": msg, **_cost_fields(gpu_seconds, cold_start)})
     print(f"✗ job {job_id} failed permanently: {msg}", flush=True)
-    return {"jobId": job_id, "status": "failed", "error": msg}
+    settle(status="failed", error=msg)
+    return result
 
 
 def handler(event):

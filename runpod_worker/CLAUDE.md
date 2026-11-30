@@ -29,7 +29,7 @@ would break the Dockerfile/entrypoint paths and any deployed endpoint, so it sta
 
 | | what it does | used by |
 |---|---|---|
-| `redis` | Drain ai-chat's **main render queue** — the per-lane Redis Streams (`render:high`, `render:low`) as a member of the shared `renderers` consumer group. Priority high→low, at-least-once with `XACK`, `XAUTOCLAIM` crash recovery, dead-letter. | the in-compose `comfy-worker`, and any extra GPU box you point at the same Redis |
+| `redis` | Drain ai-chat's **main render queue** — the per-lane Redis Streams (`render:high`, `render:low`) as a member of the shared `renderers` consumer group. Priority high→low, at-least-once with `XACK` once render-plane has the terminal report. Crash recovery is render-plane's, from its row. | the in-compose `comfy-worker`, and any extra GPU box you point at the same Redis |
 | `runpod` | `runpod.serverless.start` polls RunPod's own queue outbound; jobs arrive as `{"input": <job>}`. | a RunPod Serverless endpoint |
 | `http` | chat-api POSTs one job to `:RENDER_PORT/render` (token-guarded). | the no-broker local profile |
 
@@ -53,17 +53,21 @@ how the queue path is smoke-tested on a box with no GPU.
 ## Module map
 
 - `handler.py` — the shared render path: `_resolve_assets` → `build_workflow` → submit →
-  `storage.save_output` → report, with `JOB_MAX_ATTEMPTS` retries. **Never raises**: on
-  exhaustion it reports `failed` and returns, so an intake can ACK unconditionally.
+  `storage.deliver` → report, with `JOB_MAX_ATTEMPTS` retries of the render. **Never raises**: on
+  exhaustion it reports `failed` and returns. It asks first (`report` answers `finished`), so a job
+  sent again that has already finished gets no GPU. `on_settled` (the redis intake's ACK) runs once
+  render-plane has the terminal report, and the GPU moves on as soon as the file is queued; with no
+  `on_settled` (RunPod, http) it waits, because a RunPod worker can be taken away once its handler returns.
   `main()` dispatches on `QUEUE_DRIVER`; `handler(event)` is the RunPod entry point.
 - `config.py` — every knob, with **the same env names render-worker used**, so this image
   is a drop-in replacement for that service's docker-compose environment block.
 - `queue_consumer.py` — the Redis Streams consumer (port of `consumer.js`). One group
-  across all instances; `RENDER_CONCURRENCY` jobs at a time via a thread pool; reclaims a
-  dead worker's jobs after `RENDER_VISIBILITY_MS`; dead-letters a job redelivered past
-  `RENDER_MAX_DELIVERIES` to `render:dead` **and reports it `failed`** so the UI doesn't
-  hang on it. Consumer name is `${WORKER_ID}-${hostname}-${pid}` — must be unique per
-  instance (every container is PID 1, so pid alone collides).
+  across all instances; `RENDER_CONCURRENCY` jobs at a time via a thread pool. ACKs and deletes an
+  entry only once render-plane has its terminal report, so a stream holds only what is still waiting
+  or running. **Nothing here reclaims**: render-plane's row is the queue, and its sweep sends a dead
+  worker's job again (ai-chat render-plane `reaper.js`). Stops taking jobs at `UPLOAD_QUEUE_MAX`
+  finished files waiting to upload. Consumer name is `${WORKER_ID}-${hostname}-${pid}` — must be
+  unique per instance (every container is PID 1, so pid alone collides).
 - `http_server.py` — `GET /health` (the compose healthcheck, always up on every intake)
   and the `QUEUE_DRIVER=http` `POST /render` intake.
 - `storage.py` — `save_output()` (port of `storage.js`): the file keeps the type ComfyUI
@@ -71,11 +75,12 @@ how the queue path is smoke-tested on a box with no GPU.
   its filename's media type — ComfyUI files a `SaveVideo` under `"images"`, so the key can't
   tell). A picture goes to `GCS_BUCKET_IMAGE_RESPONSE` (`image-response`), a refmod (a
   `.safetensors`, ai-chat milestone D) to `GCS_BUCKET_REFMOD` (`refmods`), anything else to
-  the response bucket. It uploads to the GCS bucket FIRST when configured, returning the **durable `gs://` ref** chat-api signs on
+  the response bucket. It uploads to the GCS bucket when configured, returning the **durable `gs://` ref** chat-api signs on
   read; `MEDIA_DIR` (a volume shared with chat-api, which re-serves it at `/media`) is
-  only used when GCS isn't configured, or as the fallback if a configured upload fails —
-  never a redundant second write on a successful GCS upload. A remote worker shares no
-  volume, so GCS is its only real delivery path there regardless.
+  only used when GCS isn't configured, **never as a fallback**: a worker on another host would report
+  a url nobody can serve. **The upload queue** (`deliver`): a thread uploads each finished file, puts
+  a failed one back and tries again a moment later (2 s doubling to `UPLOAD_RETRY_MAX_S`), for as long
+  as it takes, with the job's heartbeats going on. `python storage.py` is its self-check.
 - `mock.py` — `MOCK_COMFY=1`: a real playable file from ffmpeg, no GPU (port of `mock.js`):
   an MP4, a PNG for a job of `kind: "image"`, a short FLAC tone for `kind: "audio"`, and a
   stub `.safetensors` for `kind: "latent"` (a refmod; it reads as no refmod, so a scene given
@@ -97,7 +102,9 @@ how the queue path is smoke-tested on a box with no GPU.
   `ref_images.ref_image_0…N-1` point at the first N loaders, every other `ref_image_*` key
   is removed, and the leftover loaders are dropped from the graph (ComfyUI would otherwise
   look for the export's test pictures they name). Their order is the prompt's
-  `<Picture N>` numbering. A scene's reference VIDEOS (`refVideos: [{ url, name }]`, ai-chat
+  `<Picture N>` numbering. An EMPTY `refImages` list wires none and drops every loader (a God
+  moment of her alone, ai-chat v1.1.2); only a call with no list keeps the template's own
+  wiring. Template names may contain `+` (`_safe_name`). A scene's reference VIDEOS (`refVideos: [{ url, name }]`, ai-chat
   milestone D) are fetched the same way and wired through `refVideoLoaders` (three
   `VHS_LoadVideo`, 24 fps, capped at 124 frames, so H3 never cuts one): video i's frames on
   `ref_videos.ref_video_i` and its soundtrack on `ref_video_audios.ref_video_audio_i` of the
@@ -116,11 +123,21 @@ how the queue path is smoke-tested on a box with no GPU.
   the loaders, its size at this canvas, its length against the scene). So a fitting reference
   is never loaded, resized or VAE-encoded (`[refmod] hit`), a misfit is (`[refmod] miss <why>`),
   and the conditioning is the H3 node's either way. A job without refmods keeps the H3 node.
-  A template with no prompt (the refmod one) leaves out `positivePromptNode`.
+  A template with no prompt (the refmod one) leaves out `positivePromptNode`. A job's `caption`
+  goes into the `captionNode`'s `value` (Music 3's caption box, ai-chat v1.1.2).
+  A story take's voices, guide and plate crop (`refAudios`, `guideImage`, `shotSize`/`shotAngle`,
+  ai-chat v1.1.4) and a frame's two leads (`regions`) are the story templates' (Model strategy, below).
   `python workflow_builder.py` runs its assert self-check; the node pack's own (`python
   custom_nodes/aichat_refmod/__init__.py` from the ComfyUI directory, in its venv) checks the
   cached node against ComfyUI's H3 node with stubs, and is the thing to run after a ComfyUI
   update, because the cached node copies the H3 node's reference code.
+- `comfy_extras/nodes_krea2_regional_lora.py` (a core node of this fork since 2026-11-29, ai-chat v1.1.4 backlog
+  #12) — `Krea2RegionalLoRA`: two people's Krea 2 LoRAs in one picture, each LoRA only on its own person's prompt
+  and MASK (forward-time, beside the int8 weights), with a joint-attention mask. `krea2_story_frame_two` uses it
+  (Story takes, below). Its test
+  (`venv/bin/python -m pytest tests-unit/comfy_extras_test/nodes_krea2_regional_lora_test.py` from the ComfyUI
+  directory) is the thing to run after a merge from upstream: it leans on Krea 2's model code (txtfusion, the token
+  order) and ComfyUI's bypass LoRA hook.
 - `comfy_client.py` — submit + poll ComfyUI over `127.0.0.1:8188`. `watch_prompt()`
   **actively monitors** the render (mirrors render-worker's `comfyui.js`): the WS gives
   fast progress + fast terminal signals (`executing`→null / `execution_success` = done;
@@ -146,6 +163,9 @@ how the queue path is smoke-tested on a box with no GPU.
   Set **`GCS_PREFIX=""`** when replacing render-worker: that service wrote at the bucket
   root, and the default `renders/` prefix would split one bucket across two layouts.
 - `reporter.py` — `POST {CHAT_API_INTERNAL_URL}/internal/render-events` (x-internal-token).
+  `report` is best-effort; `report_final` (`completed`, `failed`) is sent until render-plane answers;
+  `start_heartbeat` / `stop_heartbeat` keep a thread saying "still on it" every `RENDER_HEARTBEAT_MS`
+  for each job held, rendering or uploading.
   Every TERMINAL report (`completed` and `failed`) also carries the cost fields
   ai-chat's render-plane prices the render from (docs/UnitEconomicsDesign.md):
   `gpuSeconds` (render time summed across every attempt — a failed attempt billed the GPU
@@ -180,22 +200,87 @@ how the queue path is smoke-tested on a box with no GPU.
   `models/latent_upscale_models/ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors`
   exists on disk but neither template references it yet, so it's deliberately **not** in
   the manifest — add it if/when a workflow wires it in.
+- **`krea2_seed_injection_image_creator`** (ai-chat 2026-11-09) is `krea2_image_creator` with the job's
+  reference picture (`referenceImageNode` 72, a `LoadImage` → `VAEEncode`) as the latent instead of an
+  empty one, at **denoise 0.85**: a photo reply drawn from the chat's last fresh photo in the same place.
+  Since 2026-11-10 she takes a new pose at a nearby spot of it (a reused clip's frame: five small moves, one each of
+  her head, chin, hands, shoulders and body, since a new pose made the clip morph): at 0.85 the pose and spot change and the place stays recognisable (0.9 drifts further; 0.8 only moved her face and the camera, too little; 1.0
+  ignores the picture). Its size is the picture's.
+  ai-chat also uses it for a reused clip's frame, drawn from the seed clip's original frame.
+- **`ltx2.5_seed_injection`** (ai-chat 2026-11-09) is `latent_injection` with a first frame: the job's
+  reference picture (`referenceImageNode` 5021 → resize → `LTXVPreprocess` → `LTXVImgToVideoInplace` 5024
+  at strength 0.7, `bypass` false in the template) laid over the seed clip's latent (5009). A reuse job
+  that sends `referenceImageUrl` gets it uploaded beside the seed clip (`_resolve_assets`); render-plane
+  sends `latent_injection` instead whenever it has no frame, because this template has no bypass switch.
+  The name's `.` is why `_safe_name` keeps dots.
+- **Every Krea 2 picture runs on the main pool** (ai-chat 2026-11-01), so `models_manifest.json`
+  also has the files `krea2_image_creator` loads: Krea 2 Turbo int8, its Qwen3-VL 4B text encoder and
+  VAE from the public `Comfy-Org/Krea-2` repo, and the realism LoRA + each persona's Krea 2 LoRA from
+  `jwijaya17/aichat`. **Those LoRAs aren't in that repo yet**, and a missing file is fatal at boot, so
+  upload them before pointing `FETCH_MODELS=1` at this manifest.
 - **The SCENE POOL has a manifest of its own** (ai-chat v1.1.1): `models_manifest.scene.json`,
-  the files `krea2_image_creator` loads — Krea 2 Turbo int8, its Qwen3-VL 4B text encoder and
-  VAE from the public `Comfy-Org/Krea-2` repo, and the realism LoRA + her Krea 2 LoRA from
-  `jwijaya17/aichat` — and the files `minimax_h3_r2v_hybrid` loads (~52 GB): H3's Qwen3-VL
-  32B text encoder and both VAEs from `Comfy-Org/MiniMax-H3`, plus two community files, the
+  the files `minimax_h3_r2v_hybrid` loads (~41 GB): H3's Qwen3-VL
+  32B text encoder (nvfp4 AWQ since 2026-11-22, the owner's pick; the int8 one is gone from the 4080) and both VAEs from `Comfy-Org/MiniMax-H3`, plus two community files, the
   hybrid fl2va/ref2va checkpoint (`smhfacct/Minimax-H3-fl2va-ref2va-hybrid-models`) and the
   turbo LoRA (`drbaph/MiniMax-H3-Turbo-Lora-ComfyUI`); mirror those two into
   `jwijaya17/aichat` if the endpoint shouldn't depend on someone else's repo. Music 3 joins
   it later. Same image; a scene-pool worker runs with
   `MODELS_MANIFEST=/opt/ComfyUI/runpod_worker/models_manifest.scene.json`
   (a FULL path: `fetch_models.py` opens it as given) and `RENDER_LANES=scene-high,scene-low`.
-  A RunPod scene endpoint's Model Caching then lists every repo the manifest names. The LTX
-  pool keeps `models_manifest.json` and never runs Krea 2 or H3; one dev GPU can drain all
-  four lanes with both manifests merged, and pays for the model swaps. On the RTX 4080
+  A RunPod scene endpoint's Model Caching then lists every repo the manifest names, as a main
+  endpoint's must (`Comfy-Org/Krea-2` too). The main pool keeps `models_manifest.json` and never runs
+  H3; one dev GPU can drain all four lanes with both manifests merged, and pays for the model swaps. On the RTX 4080
   (16 GB) a 6 s, two-picture H3 scene took 103 s with the model loads and 68 s warm.
-- **Scope = the per-turn render path only** (`basic_workflow` / `latent_injection`). The
+- **God mode's template** (ai-chat v1.1.2): `minimax_h3_lora+r2v_hybrid` is the H3 graph above
+  with her character LoRA on `LoraLoaderModelOnly` 160 (the job's `loraName` / `loraStrength`;
+  145 stays the Lightning LoRA), 0–2 reference sheets on loaders 151 and 152, no video loaders,
+  3:4 at 0.4 MP (576×736), up to 20 s (481 frames). A God job sends `useReferenceImage: false`,
+  or the worker would fetch the persona's old reference picture for nothing. Her LoRA,
+  `h3_songHye_songkyexho_young_woman.safetensors`, is in the scene manifest (`jwijaya17/aichat`).
+- **God mode's narration** (ai-chat v1.1.2 W3): `minimax_music3_narration`, a kind `audio` job, is
+  the Music 3 blueprint's graph with the int8 DiT on disk: the job's `positive` (the script) goes in
+  the lyrics box (node 45), its `caption` (the narrator's voice) in the caption box (44, the meta's
+  `captionNode`), `durationSeconds` in `max_duration` (46). The latent's length is the encoder's own
+  `seconds` output, as in the blueprint, because the DiT zero-pads a longer latent. Seeds fixed,
+  the blueprint's tiled decode, saved as MP3 V0 (`chat_<jobId>.mp3` in the response bucket). The
+  three Music 3 files are in the scene manifest (`Comfy-Org/MiniMax-Music-3`).
+- **Story takes (ai-chat v1.1.4, `docs/v1.1.4/StoryMakerDesign.md` §6.11): fixed recipes.** Milestone 0's
+  approved graphs, so a take never needs a graph designed for it: the job sends inputs, the template and its
+  `.meta.json` are the recipe, and a change to the recipe is a change to them. Each reproduced its milestone 0
+  take through `_render_comfy` on the 4080 (2026-11-22): the same pixels (PSNR ∞) and the same sound.
+  - `krea2_story_plate`: an empty place, Krea 2 at 1664×960, no person's LoRA. The job sends the prompt.
+  - `krea2_story_frame`: a panel's first picture, img2img at 0.85 from the plate (`referenceImageUrl`) cropped
+    to the shot: the job's `shotSize` and `shotAngle` pick the crop from the meta's `cropBySize` / `cropLift`
+    (factors of `plateSize`, centred, a low angle higher on the plate), ImageCrop 74, then scaled back to the
+    plate's size (75). Her LoRA on node 57 when she's in frame (`loraName`, `loraStrength: 1`).
+  - `krea2_story_frame_two` (2026-11-29, ai-chat backlog #12): the same frame with two leads in it, each with their
+    own LoRA, so neither face takes the other's. Node 57 gives way to `Krea2RegionalLoRA` 82; the job's `regions`
+    (`[{ loraName, loraStrength, positive }]`, the left half's lead first) fill its `lora_1`/`strength_1`,
+    `lora_2`/`strength_2` and the texts of prompts 76 and 77 (the meta's `regionalNode` and `regionPromptNodes`).
+    The halves are SolidMask 78–79 into MaskComposite 80 (left) and 81 (right), on every step. `positive` (node 70)
+    is the scene with no trigger, and a region's prompt is its lead's trigger alone (measured as like them as a line
+    of their look). A job naming fewer regions than the template has is refused: it would draw the template's own
+    test people. It crops as `krea2_story_frame` (the same meta tables, held equal by the self-check).
+  - `minimax_h3_story_audio` (384×224): a voice take (a sheet and a place, nothing else); an audio take until
+    2026-11-24, when the studio stopped making them (`refImages` = the sheets, plate and frame in `<Picture>` order on loaders 151–156; `refAudios` = the
+    voices in `<Audio>` order on `LoadAudio` 161–163, wired as `ref_audios.ref_audio_i`; `guideImage` = the
+    frame on `MiniMaxH3AddGuide` 170 at frame 0).
+  - `minimax_h3_story_picture` (832×480, the film canvas; simplified 2026-11-24): no guides and no plate.
+    `refImages` = the sheets, then the frame, on loaders 151–156; `refAudios` = each speaker's voice in `<Audio k>`
+    order (up to three) on `LoadAudio` 173–175 as `ref_audios.ref_audio_0..2` (2026-11-24: the voices directly, no
+    audio take before it). A slot the job doesn't fill is dropped; no lines, no audio.
+  - **An audio take's guide the job doesn't send is dropped** with its loader (a voice take), and whatever read it
+    reads its `positive` input instead (`guideImageNode`/`guideImageLoader` in the meta): an AddGuide with nothing
+    refuses to run. **A take with any reference audio keeps the H3 node** even with refmods: the cached node has
+    no audio inputs.
+  - All H3, the nvfp4 text encoder, the turbo LoRA at 8 steps and the templates' fixed seeds. Up to 25 s in
+    one render (600 frames on the 17k+5 grid).
+  - **The studio's lanes** (plan F1): story takes arrive on `render:studio` (Krea 2: plates, frames, sheets) and
+    `render:scene-studio` (H3: voice, audio and picture takes). A worker reads its lanes strictly left to right, so
+    they go LAST in `RENDER_LANES` (compose's default: `high,low,scene-high,scene-low,studio,scene-studio`), and a
+    creator's 40-take scene never delays a chat user's photo: a `scene-low` job added behind waiting studio takes is
+    still taken first. On RunPod a studio take goes to the lane's `low` endpoint.
+- **Scope = the per-turn render path only** (`basic_workflow` / `latent_injection` / `ltx2.5_seed_injection`). The
   admin **seed-video** workflow (`seed_workflow.json`) was removed in the LTX 2.5 update —
   seeding, if it comes back, isn't runnable in this image today.
 - `HF_HOME=/runpod-volume/huggingface-cache` (set in the Dockerfile). `fetch_models.py`
@@ -286,9 +371,9 @@ MP4 and ComfyUI never boots).
   cycle raised `TimeoutError`, hit the loop's error branch and slept a second.
   `queue_consumer.py` sets the timeout explicitly (BLOCK + 15s) rather than inheriting
   whatever the installed version defaults to. Don't remove it.
-- **`RENDER_VISIBILITY_MS` must exceed the worst-case `process_job`** (≈ `JOB_MAX_ATTEMPTS`
-  × a full render), or a still-rendering job is reclaimed by another worker and rendered
-  twice.
+- **Deploy this worker with render-plane's sweep.** An older worker sends no heartbeats, so a sweep
+  takes its long renders for dead workers and sends them again, and a sweep-less render-plane never
+  recovers a job this worker died on.
 - **Delivery must be configured or the worker exits at boot** (`_check_delivery`): a GCS
   response bucket + credentials, or a `MEDIA_DIR` shared with chat-api. This is
   deliberate — the alternative is discovering it after a GPU render.

@@ -1,0 +1,159 @@
+{
+  "29": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "filename_prefix": "story/frame",
+      "images": [
+        "53",
+        0
+      ]
+    }
+  },
+  "52": {
+    "class_type": "KSampler",
+    "inputs": {
+      "seed": 1095351155143721,
+      "steps": 8,
+      "cfg": 1,
+      "sampler_name": "euler",
+      "scheduler": "simple",
+      "denoise": 0.85,
+      "model": [
+        "57",
+        0
+      ],
+      "positive": [
+        "70",
+        0
+      ],
+      "negative": [
+        "56",
+        0
+      ],
+      "latent_image": [
+        "73",
+        0
+      ]
+    }
+  },
+  "53": {
+    "class_type": "VAEDecode",
+    "inputs": {
+      "samples": [
+        "52",
+        0
+      ],
+      "vae": [
+        "55",
+        0
+      ]
+    }
+  },
+  "54": {
+    "class_type": "UNETLoader",
+    "inputs": {
+      "unet_name": "krea2_turbo_int8_convrot.safetensors",
+      "weight_dtype": "default"
+    }
+  },
+  "55": {
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "qwen_image_vae.safetensors"
+    }
+  },
+  "56": {
+    "class_type": "ConditioningZeroOut",
+    "inputs": {
+      "conditioning": [
+        "70",
+        0
+      ]
+    }
+  },
+  "69": {
+    "class_type": "CLIPLoader",
+    "inputs": {
+      "clip_name": "qwen3vl_4b_fp8_scaled.safetensors",
+      "type": "krea2",
+      "device": "default"
+    }
+  },
+  "70": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "text": "songkyexho young woman a MEDIUM CLOSE-UP: from the top of the head to the middle of the chest; no hands below the chest, no waist, no legs, the camera low, looking up at them. A landscape-format photograph, a still from a film shot on 35mm, photorealistic live-action with real skin and real fabric in natural light. A Korean woman in her mid-twenties stands centred on a worn wooden stage, squaring her shoulders as she lifts her eyes toward the dark space above the stage. She wears an oversized grey zip hoodie over a faded vintage band tee, the tee's worn collar showing at her neck, and small gold stud earrings catch the light. Her expression is calm and resolute, her chin lifted and her gaze tilted upward. Behind her, soft and out of focus, a gilded, flaking gold proscenium arch frames the stage, with rows of torn red velvet seats falling away into the dark, tall film lights on stands, and worn wooden stage planks with faded spike tape. The scene is lit only by its own lamps and practical lights in warm, even tones.",
+      "clip": [
+        "69",
+        0
+      ]
+    }
+  },
+  "71": {
+    "class_type": "LoraLoaderModelOnly",
+    "inputs": {
+      "lora_name": "ultra_real_krea2_v2.safetensors",
+      "strength_model": 0.5,
+      "model": [
+        "54",
+        0
+      ]
+    }
+  },
+  "57": {
+    "class_type": "LoraLoaderModelOnly",
+    "inputs": {
+      "lora_name": "krea2_songhye_songkyexho_young_woman.safetensors",
+      "strength_model": 1,
+      "model": [
+        "71",
+        0
+      ]
+    }
+  },
+  "72": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "x114/x4_plate.png"
+    }
+  },
+  "74": {
+    "class_type": "ImageCrop",
+    "inputs": {
+      "image": [
+        "72",
+        0
+      ],
+      "width": 798,
+      "height": 461,
+      "x": 433,
+      "y": 173
+    }
+  },
+  "75": {
+    "class_type": "ImageScale",
+    "inputs": {
+      "image": [
+        "74",
+        0
+      ],
+      "upscale_method": "lanczos",
+      "width": 1664,
+      "height": 960,
+      "crop": "disabled"
+    }
+  },
+  "73": {
+    "class_type": "VAEEncode",
+    "inputs": {
+      "pixels": [
+        "75",
+        0
+      ],
+      "vae": [
+        "55",
+        0
+      ]
+    }
+  }
+}

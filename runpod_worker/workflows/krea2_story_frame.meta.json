@@ -1,0 +1,26 @@
+{
+  "positivePromptNode": "70",
+  "loraNode": "57",
+  "seedNodes": [
+    "52"
+  ],
+  "referenceImageNode": "72",
+  "cropNode": "74",
+  "cropBySize": {
+    "extreme wide": 1.0,
+    "wide": 1.0,
+    "medium wide": 0.8,
+    "medium": 0.62,
+    "medium close-up": 0.48,
+    "close-up": 0.38,
+    "extreme close-up": 0.28
+  },
+  "cropLift": {
+    "low": 0.42,
+    "high": 0.58
+  },
+  "plateSize": [
+    1664,
+    960
+  ]
+}

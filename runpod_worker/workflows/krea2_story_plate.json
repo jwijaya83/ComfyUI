@@ -1,0 +1,111 @@
+{
+  "29": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "filename_prefix": "story/plate",
+      "images": [
+        "53",
+        0
+      ]
+    }
+  },
+  "52": {
+    "class_type": "KSampler",
+    "inputs": {
+      "seed": 1095351155143721,
+      "steps": 8,
+      "cfg": 1,
+      "sampler_name": "euler",
+      "scheduler": "simple",
+      "denoise": 1,
+      "model": [
+        "71",
+        0
+      ],
+      "positive": [
+        "70",
+        0
+      ],
+      "negative": [
+        "56",
+        0
+      ],
+      "latent_image": [
+        "51",
+        0
+      ]
+    }
+  },
+  "53": {
+    "class_type": "VAEDecode",
+    "inputs": {
+      "samples": [
+        "52",
+        0
+      ],
+      "vae": [
+        "55",
+        0
+      ]
+    }
+  },
+  "54": {
+    "class_type": "UNETLoader",
+    "inputs": {
+      "unet_name": "krea2_turbo_int8_convrot.safetensors",
+      "weight_dtype": "default"
+    }
+  },
+  "55": {
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "qwen_image_vae.safetensors"
+    }
+  },
+  "56": {
+    "class_type": "ConditioningZeroOut",
+    "inputs": {
+      "conditioning": [
+        "70",
+        0
+      ]
+    }
+  },
+  "69": {
+    "class_type": "CLIPLoader",
+    "inputs": {
+      "clip_name": "qwen3vl_4b_fp8_scaled.safetensors",
+      "type": "krea2",
+      "device": "default"
+    }
+  },
+  "70": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "text": "A photograph of the stage of a shuttered 1920s movie palace, shot from the boards at eye level in a wide establishing frame that shows the full layout of the room. A gilded proscenium arch, its gold leaf flaking, frames the stage. Worn wooden planks, built out over an old dance floor, run toward the viewer, with faded numbered spike-tape marks scattered across them. A metal folding chair sits at the lip of the stage. In the wings to one side, film lights on tall stands and a black playback speaker stand stand beside a craft table. Beyond the stage, rows of torn red velvet seats fall away into darkness, and a balcony rail hangs in the dim upper space above them. No people appear anywhere in the frame. The only light comes from the stage's own film lights and practical lamps at night, creating pools of warm and cool light against deep shadow. Live-action cinematic still from a 35mm film, with natural film grain, subtle halation around the lamps, and a shallow, filmic depth of field.",
+      "clip": [
+        "69",
+        0
+      ]
+    }
+  },
+  "71": {
+    "class_type": "LoraLoaderModelOnly",
+    "inputs": {
+      "lora_name": "ultra_real_krea2_v2.safetensors",
+      "strength_model": 0.5,
+      "model": [
+        "54",
+        0
+      ]
+    }
+  },
+  "51": {
+    "class_type": "EmptyLatentImage",
+    "inputs": {
+      "width": 1664,
+      "height": 960,
+      "batch_size": 1
+    }
+  }
+}

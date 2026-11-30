@@ -1,0 +1,7 @@
+{
+  "positivePromptNode": "45",
+  "captionNode": "44",
+  "durationNode": "46",
+  "seedNodes": ["9", "13"],
+  "saveVideoNode": "47"
+}

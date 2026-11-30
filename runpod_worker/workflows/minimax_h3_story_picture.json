@@ -1,0 +1,274 @@
+{
+  "92": {
+    "class_type": "SaveVideo",
+    "inputs": {
+      "video": [
+        "130",
+        0
+      ],
+      "filename_prefix": "story/picture",
+      "format": "auto",
+      "codec": "auto"
+    }
+  },
+  "119": {
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "minimax_h3_video_vae_int8_convrot.safetensors"
+    }
+  },
+  "120": {
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "minimax_h3_audio_vae_fp32.safetensors"
+    }
+  },
+  "121": {
+    "class_type": "VAEDecodeAudio",
+    "inputs": {
+      "samples": [
+        "125",
+        0
+      ],
+      "vae": [
+        "120",
+        0
+      ]
+    }
+  },
+  "122": {
+    "class_type": "VAEDecode",
+    "inputs": {
+      "samples": [
+        "125",
+        0
+      ],
+      "vae": [
+        "119",
+        0
+      ]
+    }
+  },
+  "123": {
+    "class_type": "KSamplerSelect",
+    "inputs": {
+      "sampler_name": "res_multistep"
+    }
+  },
+  "124": {
+    "class_type": "BasicScheduler",
+    "inputs": {
+      "scheduler": "simple",
+      "steps": 8,
+      "denoise": 1,
+      "model": [
+        "145",
+        0
+      ]
+    }
+  },
+  "125": {
+    "class_type": "SamplerCustomAdvanced",
+    "inputs": {
+      "noise": [
+        "129",
+        0
+      ],
+      "guider": [
+        "126",
+        0
+      ],
+      "sampler": [
+        "123",
+        0
+      ],
+      "sigmas": [
+        "124",
+        0
+      ],
+      "latent_image": [
+        "136",
+        1
+      ]
+    }
+  },
+  "126": {
+    "class_type": "BasicGuider",
+    "inputs": {
+      "model": [
+        "145",
+        0
+      ],
+      "conditioning": [
+        "136",
+        0
+      ]
+    }
+  },
+  "127": {
+    "class_type": "UNETLoader",
+    "inputs": {
+      "unet_name": "minimax_h3_hybrid_fl2va_ref2va_b30-49-int8.safetensors",
+      "weight_dtype": "default"
+    }
+  },
+  "128": {
+    "class_type": "CLIPLoader",
+    "inputs": {
+      "clip_name": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+      "type": "minimax",
+      "device": "default"
+    }
+  },
+  "129": {
+    "class_type": "RandomNoise",
+    "inputs": {
+      "noise_seed": 170205015578093
+    }
+  },
+  "130": {
+    "class_type": "CreateVideo",
+    "inputs": {
+      "fps": 24,
+      "images": [
+        "122",
+        0
+      ],
+      "audio": [
+        "121",
+        0
+      ]
+    }
+  },
+  "131": {
+    "class_type": "ComfyMathExpression",
+    "inputs": {
+      "expression": "max(5, round(a * 24)) + (5 - (max(5, round(a * 24)) % 17)) % 17",
+      "values.a": [
+        "132",
+        0
+      ]
+    }
+  },
+  "132": {
+    "class_type": "PrimitiveFloat",
+    "inputs": {
+      "value": 6.0
+    }
+  },
+  "151": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "x114/narae_sheet.png"
+    }
+  },
+  "152": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "x114/songhye_sheet.png"
+    }
+  },
+  "153": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "x114/frame_25.png"
+    }
+  },
+  "154": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "person.jpg"
+    }
+  },
+  "155": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "person.jpg"
+    }
+  },
+  "156": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "person.jpg"
+    }
+  },
+  "136": {
+    "class_type": "MiniMaxH3ReferenceToVideo",
+    "inputs": {
+      "prompt": [
+        "138",
+        0
+      ],
+      "width": 832,
+      "height": 480,
+      "length": [
+        "131",
+        1
+      ],
+      "ref_image_size": "match",
+      "clip": [
+        "128",
+        0
+      ],
+      "vae": [
+        "119",
+        0
+      ],
+      "audio_vae": [
+        "120",
+        0
+      ],
+      "ref_images.ref_image_0": [
+        "151",
+        0
+      ],
+      "ref_images.ref_image_1": [
+        "152",
+        0
+      ],
+      "ref_images.ref_image_2": [
+        "153",
+        0
+      ],
+      "ref_audios.ref_audio_0": [
+        "173",
+        0
+      ]
+    }
+  },
+  "138": {
+    "class_type": "PrimitiveStringMultiline",
+    "inputs": {
+      "value": "For the target video, at 0.00 seconds into the target video, <Picture 3> (from [Shot 1]) is fully referenced.\n\nCHARACTER REFERENCES:\n\n<Picture 1> = S1, Tamsin, whose face, hair and build this character reference sheet defines.\n<Picture 2> = S2, Song Hye, whose face, hair and build this character reference sheet defines.\n<Picture 3> = the first frame of this shot.\n\nPreserve each person's facial identity, hairstyle, apparent age and build from their character reference sheet. Every shot that shows a person frames them as a medium close-up or closer, with the face large and sharp.\n\nintegrated_multimodal_description: [Shot 1] Live-action, cinematic, a medium close-up at eye level of two women on the theatre stage at night, the gilded balcony and red seats soft behind them. On the left, S1, the slim young Korean woman with ash-blonde hair pinned back, in a clear vinyl jacket over a black mock-neck top, laughs with one hand over her mouth; on the right, S2, the Korean woman in her mid-twenties with dark wavy hair, in a grey zip hoodie, smiles down at her. The camera holds a static shot. Behind her hand, the bright, slightly high nineteen-year-old woman (S1) says: <d>[English] Sorry.</d> S2 gives a small nod, and the woman with a low, dry, level voice (S2) says: <d>[English] You know it.</d> S1 lowers her hand, her smile wobbling, and (S1) says: <d>[English] I know it in the garage.</d>\n\noverall_soundscape: The large empty theatre carries a low room tone and the faint hum of the film lights. A squeaky laugh, and the vinyl jacket crinkles.\n\nnon_diegetic_music: N/A"
+    }
+  },
+  "145": {
+    "class_type": "LoraLoaderModelOnly",
+    "inputs": {
+      "lora_name": "minimax_h3_turbo_v4_step600_ema_pruned_comfyui.safetensors",
+      "strength_model": 1,
+      "model": [
+        "127",
+        0
+      ]
+    }
+  },
+  "173": {
+    "class_type": "LoadAudio",
+    "inputs": {
+      "audio": "x114/p25_anchor.wav"
+    }
+  },
+  "174": {
+    "class_type": "LoadAudio",
+    "inputs": {
+      "audio": "x114/p25_anchor.wav"
+    }
+  },
+  "175": {
+    "class_type": "LoadAudio",
+    "inputs": {
+      "audio": "x114/p25_anchor.wav"
+    }
+  }
+}

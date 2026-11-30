@@ -1,0 +1,6 @@
+{
+  "positivePromptNode": "70",
+  "loraNode": "57",
+  "seedNodes": ["52"],
+  "referenceImageNode": "72"
+}

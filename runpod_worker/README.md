@@ -16,7 +16,7 @@ separately-deployed ComfyUI to wire up, nothing to register with chat-api.
 
 | value | intake |
 |---|---|
-| `redis` | Drains ai-chat's main render queue: the `render:high` / `render:low` Redis Streams, as one member of the shared `renderers` consumer group. Priority high→low, at-least-once, crash recovery, dead-letter. |
+| `redis` | Drains ai-chat's main render queue: the `render:high` / `render:low` Redis Streams, as one member of the shared `renderers` consumer group. Priority high→low, at-least-once. A dead worker's job is sent again by render-plane, from its row. |
 | `runpod` | RunPod Serverless — `runpod.serverless.start` polls RunPod's queue outbound. |
 | `http` | chat-api POSTs a single job to `:RENDER_PORT/render` (guarded by `INTERNAL_TOKEN`). |
 
@@ -113,10 +113,10 @@ drop-in replacement for that service's compose environment block.
 |---|---|
 | `QUEUE_DRIVER` | `redis` (join the shared render pool) \| `runpod` (default) \| `http` |
 | `REDIS_URL` | `redis` driver: where the `render:<lane>` streams live |
-| `QUEUE_STREAM_PREFIX` / `RENDER_LANES` / `RENDER_GROUP` | must match chat-api's (`render` / `high,low` / `renderers`) or you drain the wrong queue |
+| `QUEUE_STREAM_PREFIX` / `RENDER_LANES` / `RENDER_GROUP` | must match chat-api's (`render` / `high,low` (+ `scene-high,scene-low` for H3, + `studio,scene-studio` last for the story studio) / `renderers`) or you drain the wrong queue |
 | `RENDER_CONCURRENCY` | jobs at a time (**1 per GPU**). Global ceiling = instances × this |
-| `RENDER_VISIBILITY_MS` | reclaim window for a dead worker's job — **must exceed** `JOB_MAX_ATTEMPTS` × a full render, or a live render gets rendered twice |
-| `RENDER_MAX_DELIVERIES` | re-deliveries before a poison job is dead-lettered to `render:dead` |
+| `RENDER_HEARTBEAT_MS` | how often it tells render-plane it's still on a job (default 30000). Silence is how render-plane knows it died: keep render-plane's `RENDER_HEARTBEAT_STALE_MS` at 3 × this |
+| `UPLOAD_RETRY_MAX_S` / `UPLOAD_QUEUE_MAX` | a failed upload is retried until it lands, up to this long between tries (60); it stops taking jobs with this many files waiting (4) |
 | `MEDIA_DIR` | shared volume with chat-api (it re-serves `/media`). A REMOTE worker leaves this unset and delivers via GCS |
 | `PUBLIC_BASE` | url base for the `MEDIA_DIR` path — the **chat-api the client reaches**, not this worker |
 | `MOCK_COMFY` | `1` = ffmpeg render, no GPU, ComfyUI never boots |

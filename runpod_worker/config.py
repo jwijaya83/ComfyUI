@@ -48,13 +48,6 @@ RENDER_GROUP = os.environ.get("RENDER_GROUP") or "renderers"
 RENDER_CONCURRENCY = _int("RENDER_CONCURRENCY", 1)
 # How long to block waiting for new work when every lane is idle (busy-loop guard).
 RENDER_BLOCK_MS = _int("RENDER_BLOCK_MS", 5000)
-# Visibility timeout: if a worker dies mid-render another reclaims the job after it has
-# been idle this long. MUST exceed the worst-case process_job (JOB_MAX_ATTEMPTS x a full
-# render) or a still-rendering job gets reclaimed and rendered twice.
-RENDER_VISIBILITY_MS = _int("RENDER_VISIBILITY_MS", 30 * 60 * 1000)
-# Re-deliveries (worker crashes) before a poison job is dead-lettered.
-RENDER_MAX_DELIVERIES = _int("RENDER_MAX_DELIVERIES", 3)
-RENDER_DEAD_STREAM = os.environ.get("RENDER_DEAD_STREAM") or "render:dead"
 # Health probe + the http intake listen here (always up, all drivers).
 RENDER_PORT = _int("RENDER_PORT", _int("PORT", 8080))
 
@@ -79,6 +72,10 @@ MEDIA_DIR = os.environ.get("MEDIA_DIR") or ""
 # Public URL base for the local /media link — the chat-api the CLIENT reaches, not this
 # worker (chat-api re-serves the file). Unused when delivery goes through GCS.
 PUBLIC_BASE = (os.environ.get("PUBLIC_BASE") or "http://localhost:3000").rstrip("/")
+# The upload queue (storage.py): the longest wait between tries, and how many finished files
+# may be waiting before this worker stops taking jobs.
+UPLOAD_RETRY_MAX_S = _int("UPLOAD_RETRY_MAX_S", 60)
+UPLOAD_QUEUE_MAX = _int("UPLOAD_QUEUE_MAX", 4)
 
 # --- report / asset fallback -------------------------------------------------
 # Where status goes, and where we fetch job assets from when they didn't arrive as

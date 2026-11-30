@@ -27,7 +27,9 @@ SEED_DURATION_SECONDS = 20
 
 
 def _safe_name(name):
-    s = re.sub(r"[^a-zA-Z0-9_-]", "", str(name))
+    # `+` is kept: God mode's template is minimax_h3_lora+r2v_hybrid (ai-chat v1.1.2 W1). `.` too:
+    # ltx2.5_seed_injection. With no `/` a name can't leave WORKFLOWS_DIR.
+    s = re.sub(r"[^a-zA-Z0-9_+.-]", "", str(name))
     if not s:
         raise ValueError(f"Invalid workflow name: {name}")
     return s
@@ -61,6 +63,12 @@ def build_workflow(
     ref_images=None,
     ref_videos=None,
     refmods=None,
+    caption=None,
+    ref_audios=None,
+    guide_image=None,
+    shot_size=None,
+    shot_angle=None,
+    regions=None,
 ):
     safe = _safe_name(name)
     with open(os.path.join(WORKFLOWS_DIR, f"{safe}.json")) as f:
@@ -75,6 +83,11 @@ def build_workflow(
         # A CLIPTextEncode takes `text`; a primitive text box (H3's node 138) takes `value`.
         pos_inputs = workflow[pos]["inputs"]
         pos_inputs["text" if "text" in pos_inputs else "value"] = prompt
+
+    # Music 3's caption box (ai-chat v1.1.2 W3): the narrator's voice. The script is the prompt.
+    cap = meta.get("captionNode")
+    if caption is not None and cap in workflow:
+        workflow[cap]["inputs"]["value"] = caption
 
     # Latent injection: point the VHS_LoadVideo node at the uploaded seed clip. Only
     # workflows whose meta declares a sourceVideoNode have one.
@@ -166,9 +179,11 @@ def build_workflow(
     # ref_images.ref_image_0…N-1 point at the first N loaders, in order, each loader set to
     # its uploaded picture, and every other ref_image key is removed. The order is the
     # prompt's <Picture N> numbering. The loaders left over are dropped: nothing reads them,
-    # but ComfyUI would still look for the export's test pictures they name.
+    # but ComfyUI would still look for the export's test pictures they name. An EMPTY list is
+    # a job with no pictures (a God moment of her alone, v1.1.2), so every loader goes; only
+    # a call with no list at all keeps the template's own wiring.
     refs_node, loaders = meta.get("refImageNode"), meta.get("refImageLoaders") or []
-    if ref_images and refs_node in workflow:
+    if ref_images is not None and refs_node in workflow:
         if len(ref_images) > len(loaders):
             raise ValueError(f"Workflow '{safe}' takes at most {len(loaders)} reference pictures, not {len(ref_images)}.")
         inputs = workflow[refs_node]["inputs"]
@@ -200,6 +215,64 @@ def build_workflow(
         for unused in vloaders[len(videos):]:
             workflow.pop(unused, None)
 
+    # A story take's VOICES (ai-chat v1.1.4, X3): each speaker's sample on ref_audios.ref_audio_i of
+    # the reference node, from the i-th of `refAudioLoaders`, in the prompt's <Audio k> order. Loaders
+    # left over are dropped, all of them on a take with none (a voice take makes a voice from nothing).
+    aloaders = meta.get("refAudioLoaders") or []
+    if aloaders and refs_node in workflow:
+        audios = ref_audios or []
+        if len(audios) > len(aloaders):
+            raise ValueError(f"Workflow '{safe}' takes at most {len(aloaders)} voices, not {len(audios)}.")
+        inputs = workflow[refs_node]["inputs"]
+        for key in [k for k in inputs if k.startswith("ref_audios.")]:
+            del inputs[key]
+        for i, audio in enumerate(audios):
+            inputs[f"ref_audios.ref_audio_{i}"] = [aloaders[i], 0]
+            workflow[aloaders[i]]["inputs"]["audio"] = audio
+        for unused in aloaders[len(audios):]:
+            workflow.pop(unused, None)
+
+    # An audio take's GUIDE (ai-chat v1.1.4, X2): the frame anchored at 0.00 s (a MiniMaxH3AddGuide image).
+    # A take without one (a voice take) drops the guide and its loader, and whatever read the guide reads the
+    # guide's own input instead: an AddGuide with nothing refuses to run.
+    node, loader = meta.get("guideImageNode"), meta.get("guideImageLoader")
+    if node in workflow and guide_image:
+        workflow[loader]["inputs"]["image"] = guide_image
+    elif node in workflow:
+        upstream = workflow.pop(node)["inputs"]["positive"]
+        workflow.pop(loader, None)
+        for n in workflow.values():
+            for k, v in n["inputs"].items():
+                if v == [node, 0]:
+                    n["inputs"][k] = upstream
+
+    # A story frame (ai-chat v1.1.4, X4) is drawn from its place's plate cropped to the shot's size,
+    # centred, a low angle higher on the plate and a high one lower. The factors are the meta's.
+    crop_node = meta.get("cropNode")
+    if shot_size and crop_node in workflow:
+        if shot_size not in meta["cropBySize"]:
+            raise ValueError(f"Workflow '{safe}' has no crop for shot size '{shot_size}'.")
+        # ponytail: the plate is taken to be `plateSize` (the plate template draws it so); read its size in the graph if plates of other sizes come.
+        W, H = meta["plateSize"]
+        f = meta["cropBySize"][shot_size]
+        cw, ch = W * f, H * f
+        top = min(max(H * (meta.get("cropLift") or {}).get(shot_angle, 0.5) - ch / 2, 0), H - ch)
+        x0, y0 = round((W - cw) / 2), round(top)
+        workflow[crop_node]["inputs"].update(x=x0, y=y0, width=round((W + cw) / 2) - x0, height=round(top + ch) - y0)
+
+    # A frame of TWO LEADS, each with their own LoRA (ai-chat v1.1.4 backlog #12, comfy_extras/nodes_krea2_regional_lora.py):
+    # `regions` = [{ loraName, loraStrength, positive }], one a person in the order of the regional node's masks (the
+    # template's left half, then its right), each LoRA and prompt into that region's inputs. A job that doesn't name
+    # every region is refused: the template's own test people would be drawn instead.
+    regional = meta.get("regionalNode")
+    if regional in workflow:
+        nodes = meta["regionPromptNodes"]
+        if len(regions or []) != len(nodes):
+            raise ValueError(f"Workflow '{safe}' draws {len(nodes)} people with their own LoRAs; the job named {len(regions or [])}.")
+        for i, (r, node) in enumerate(zip(regions, nodes), 1):
+            workflow[regional]["inputs"].update({f"lora_{i}": r["loraName"], f"strength_{i}": float(r.get("loraStrength", 1))})
+            workflow[node]["inputs"]["text"] = r["positive"]
+
     # REFMODS (ai-chat milestone D, custom_nodes/aichat_refmod): a reference's prepared pixels
     # and latents, made once. `refmods` = {"image": [...], "video": [...]}, a file or None per
     # reference, in ref_images / ref_videos order. On a job with any, the H3 node becomes
@@ -207,7 +280,9 @@ def build_workflow(
     # it runs only when that refmod doesn't fit. A job with none keeps the H3 node itself.
     lines = [f"{kind} {i} {name}" for kind in ("image", "video") for i, name in enumerate((refmods or {}).get(kind) or []) if name]
     cached = []
-    if lines and refs_node in workflow and workflow[refs_node]["class_type"] == "MiniMaxH3ReferenceToVideo":
+    # The cached node has no voice inputs, so a take with voices keeps the H3 node (backlog: voices on it).
+    if (lines and refs_node in workflow and workflow[refs_node]["class_type"] == "MiniMaxH3ReferenceToVideo"
+            and not any(k.startswith("ref_audios.") for k in workflow[refs_node]["inputs"])):
         node = workflow[refs_node]
         node["class_type"] = "MiniMaxH3ReferenceToVideoCached"
         node["inputs"] = {k.split(".", 1)[-1]: v for k, v in node["inputs"].items()}  # ref_images.ref_image_0 -> ref_image_0
@@ -304,6 +379,37 @@ if __name__ == "__main__":
     assert (rmi_sized["4"]["inputs"]["width"], rmi_sized["4"]["inputs"]["height"]) == (480, 640)
     assert h3["136"]["inputs"]["ref_image_size"] == "match", "a sheet's refmod resizes as 'match' does"
 
+    # God mode's template (ai-chat v1.1.2 W1): a name with `+` loads; her alone (an empty list)
+    # drops both loaders; one or two sheets wire 151 and 152 in order; her LoRA lands on node 160
+    # and nowhere else (145 is the Lightning LoRA); 20 s snaps to 481 frames in node 131.
+    god, god_t = "minimax_h3_lora+r2v_hybrid", template("minimax_h3_lora+r2v_hybrid")
+    dangling = lambda g: [k for n in g.values() for k, v in n["inputs"].items() if isinstance(v, list) and v and v[0] not in g]  # noqa: E731
+    alone = build_workflow(name=god, prompt="G", ref_images=[], lora_name="h3_x.safetensors", lora_strength=0.8, duration_seconds=20)
+    assert not [k for k in alone["136"]["inputs"] if k.startswith("ref_images.")], "her alone: no pictures wired"
+    assert "151" not in alone and "152" not in alone and not dangling(alone), "both loaders dropped, nothing dangling"
+    assert (alone["160"]["inputs"]["lora_name"], alone["160"]["inputs"]["strength_model"]) == ("h3_x.safetensors", 0.8)
+    assert all(alone[n] == god_t[n] for n in ("145", "127", "141", "146")), "Lightning, checkpoint and switches as exported"
+    assert alone["138"]["inputs"]["value"] == "G" and alone["132"]["inputs"]["value"] == 20.0 and alone["129"] == god_t["129"]
+    two = build_workflow(name=god, prompt="G", ref_images=["a.png", "b.png"])
+    assert {k: v for k, v in two["136"]["inputs"].items() if k.startswith("ref_images.")} == {
+        "ref_images.ref_image_0": ["151", 0], "ref_images.ref_image_1": ["152", 0]}
+    assert (two["151"]["inputs"]["image"], two["152"]["inputs"]["image"]) == ("a.png", "b.png") and not dangling(two)
+    one = build_workflow(name=god, prompt="G", ref_images=["a.png"])
+    assert "152" not in one and one["136"]["inputs"]["ref_images.ref_image_0"] == ["151", 0] and not dangling(one)
+    frames = lambda s: max(5, round(s * 24)) + (5 - (max(5, round(s * 24)) % 17)) % 17  # noqa: E731  node 131's expression
+    assert god_t["131"]["inputs"]["expression"] == "max(5, round(a * 24)) + (5 - (max(5, round(a * 24)) % 17)) % 17"
+    assert frames(20) == 481 and frames(10) == 243
+
+    # The narration (ai-chat v1.1.2 W3): the script into the lyrics box, the narrator into the
+    # caption box, the clip's seconds into max_duration; the seeds as exported, and the latent as
+    # long as the encoder's own sequence (the DiT zero-pads a longer one).
+    nar, nar_t = build_workflow(name="minimax_music3_narration", prompt="[Verse]\nS", caption="C", duration_seconds=15,
+                                filename_prefix="p"), template("minimax_music3_narration")
+    assert (nar["45"]["inputs"]["value"], nar["44"]["inputs"]["value"], nar["46"]["inputs"]["value"]) == ("[Verse]\nS", "C", 15.0)
+    assert nar["9"] == nar_t["9"] and nar["13"] == nar_t["13"], "the seeds as exported"
+    assert nar["15"]["inputs"]["seconds"] == ["13", 1] and nar["47"]["inputs"]["filename_prefix"] == "p"
+    assert build_workflow(name="minimax_music3_narration", prompt="S")["44"] == nar_t["44"], "no caption: the template's"
+
     # basic_workflow exactly as before: only the nodes a job has always patched change.
     ltx, ltx_t = build_workflow(
         name="basic_workflow", prompt="B", lora_name="x.safetensors", duration_seconds=5,
@@ -313,4 +419,84 @@ if __name__ == "__main__":
     assert changed <= {"2483", "4990", "4979", "3059", "4977", "2004", "4852"}, changed
     assert ltx["4832"] == ltx_t["4832"], "the fixed seed"
     assert ltx["4990"]["inputs"]["strength_model"] == ltx_t["4990"]["inputs"]["strength_model"]
+
+    # ltx2.5_seed_injection (ai-chat 2026-11-09): a reuse that also opens on its own frame. The seed
+    # clip into 5007, the frame into 5021, both capped to the line's length; nothing else moves.
+    inj, inj_t = build_workflow(
+        name="ltx2.5_seed_injection", prompt="R", lora_name="x.safetensors", duration_seconds=5,
+        width=576, height=768, filename_prefix="p", source_video="seed_s.mp4", source_seconds=10,
+        reference_image="frame_f.png",
+    ), template("ltx2.5_seed_injection")
+    assert (inj["5007"]["inputs"]["video"], inj["5021"]["inputs"]["image"]) == ("seed_s.mp4", "frame_f.png")
+    assert inj["4979"]["inputs"]["value"] == inj["5007"]["inputs"]["frame_load_cap"] == 121
+    assert 0 <= inj["5007"]["inputs"]["skip_first_frames"] <= 240 - 121
+    assert inj["5024"]["inputs"]["latent"] == ["5009", 0] and inj["4528"]["inputs"]["video_latent"] == ["5024", 0]
+    changed = {n for n in inj_t if inj_t[n] != inj[n]}
+    assert changed <= {"2483", "4990", "4979", "5007", "5021", "4852"}, changed
+
+    # v1.1.4's story takes (milestone 0's recipes). An audio take: the sheets, plate and frame as pictures in
+    # order, the voices on ref_audios in order, the frame on its guide; the 25 s cap is H3's grid (600 frames).
+    aud, aud_t = build_workflow(name="minimax_h3_story_audio", prompt="A", duration_seconds=25, ref_images=["s1.png", "s2.png", "plate.png", "frame.png"],
+                                ref_audios=["v1.wav", "v2.wav"], guide_image="frame.png"), template("minimax_h3_story_audio")
+    a = aud["136"]["inputs"]
+    assert {k: v for k, v in a.items() if k.startswith("ref_audios.")} == {"ref_audios.ref_audio_0": ["161", 0], "ref_audios.ref_audio_1": ["162", 0]}
+    assert (aud["161"]["inputs"]["audio"], aud["162"]["inputs"]["audio"], "163" in aud) == ("v1.wav", "v2.wav", False)
+    assert a["ref_images.ref_image_3"] == ["154", 0] and aud["154"]["inputs"]["image"] == "frame.png" and "155" not in aud
+    assert aud["171"]["inputs"]["image"] == "frame.png" and aud["126"]["inputs"]["conditioning"] == ["170", 0] and not dangling(aud)
+    assert (a["width"], a["height"]) == (384, 224) and aud["129"] == aud_t["129"] and frames(25) == 600
+    assert aud_t["128"]["inputs"]["clip_name"] == "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors"
+    # A voice take (Make a voice): a sheet and a place, no voice, no frame: the guide goes and the guider reads the H3 node.
+    voice = build_workflow(name="minimax_h3_story_audio", prompt="V", ref_images=["s.png", "place.png"])
+    assert "170" not in voice and "171" not in voice and voice["126"]["inputs"]["conditioning"] == ["136", 0] and not dangling(voice)
+    assert not [k for k in voice["136"]["inputs"] if k.startswith("ref_audios.")] and not {"161", "162", "163"} & set(voice)
+    assert build_workflow(name="minimax_h3_story_audio", prompt="V", ref_images=["s.png"], ref_audios=["v.wav"],
+                          refmods={"image": ["s.safetensors"]})["136"]["class_type"] == "MiniMaxH3ReferenceToVideo", "voices keep the H3 node"
+    # A picture take (2026-11-24): the sheets and the frame as pictures, no plate, no guides; each speaker's voice sample
+    # on ref_audios in <Audio k> order (up to three: no audio take any more). A panel with no lines drops them all.
+    pic, pic_t = build_workflow(name="minimax_h3_story_picture", prompt="P", duration_seconds=6, ref_images=["s.png", "frame.png"],
+                                ref_audios=["v1.wav", "v2.wav"]), template("minimax_h3_story_picture")
+    p = pic["136"]["inputs"]
+    assert (p["ref_images.ref_image_1"], pic["152"]["inputs"]["image"], "153" in pic) == (["152", 0], "frame.png", False)
+    assert {k: v for k, v in p.items() if k.startswith("ref_audios.")} == {"ref_audios.ref_audio_0": ["173", 0], "ref_audios.ref_audio_1": ["174", 0]}
+    assert (pic["173"]["inputs"]["audio"], pic["174"]["inputs"]["audio"], "175" in pic) == ("v1.wav", "v2.wav", False)
+    assert pic["126"]["inputs"]["conditioning"] == ["136", 0] and (p["width"], p["height"]) == (832, 480) and not dangling(pic)
+    silent = build_workflow(name="minimax_h3_story_picture", prompt="P", ref_images=["s.png", "frame.png"])
+    assert not {"173", "174", "175"} & set(silent) and not [k for k in silent["136"]["inputs"] if k.startswith("ref_audios.")] and not dangling(silent)
+    assert {n for n in pic_t if pic.get(n) != pic_t[n]} <= {"138", "132", "136", "151", "152", "153", "154", "155", "156", "173", "174", "175"}
+    # A frame: the plate cropped to the shot's size (X4's panel 28, a medium close-up from low: PIL's box 433,173,1231,634).
+    fr = build_workflow(name="krea2_story_frame", prompt="F", reference_image="plate.png", shot_size="medium close-up", shot_angle="low",
+                        lora_name="krea2_x.safetensors", lora_strength=1)
+    assert {k: fr["74"]["inputs"][k] for k in ("x", "y", "width", "height")} == {"x": 433, "y": 173, "width": 798, "height": 461}
+    wide = build_workflow(name="krea2_story_frame", prompt="F", reference_image="plate.png", shot_size="wide")["74"]["inputs"]
+    assert (wide["x"], wide["y"], wide["width"], wide["height"]) == (0, 0, 1664, 960), "a wide shot is the whole plate"
+    assert fr["72"]["inputs"]["image"] == "plate.png" and fr["57"]["inputs"]["lora_name"] == "krea2_x.safetensors"
+    try:
+        build_workflow(name="krea2_story_frame", prompt="F", shot_size="cowboy")
+        raise AssertionError("an unknown size must fail")
+    except ValueError:
+        pass
+    # A frame of two leads (backlog #12): each region's LoRA, strength and prompt into the regional node in its masks' order
+    # (left, then right), the plate cropped as for one, and a job that doesn't name both refused.
+    duo = "krea2_story_frame_two"
+    two_t, two_meta = template(duo), _load_meta(duo)
+    pair = [{"loraName": "a.safetensors", "loraStrength": 1, "positive": "a_trigger"}, {"loraName": "b.safetensors", "loraStrength": 0.8, "positive": "b_trigger"}]
+    two = build_workflow(name=duo, prompt="F", reference_image="plate.png", shot_size="medium close-up", shot_angle="low", regions=pair)
+    r = two["82"]["inputs"]
+    assert (r["lora_1"], r["strength_1"], r["lora_2"], r["strength_2"]) == ("a.safetensors", 1.0, "b.safetensors", 0.8)
+    assert (two["70"]["inputs"]["text"], two["76"]["inputs"]["text"], two["77"]["inputs"]["text"]) == ("F", "a_trigger", "b_trigger")
+    assert (r["mask_1"], r["mask_2"], two_t["81"]["inputs"]["x"], two_t["79"]["inputs"]["width"]) == (["80", 0], ["81", 0], 832, 832), "left, then right"
+    assert two["74"]["inputs"] == fr["74"]["inputs"] and two["72"]["inputs"]["image"] == "plate.png"
+    assert all(two_meta[k] == _load_meta("krea2_story_frame")[k] for k in ("cropBySize", "cropLift", "plateSize")), "both frames crop alike"
+    assert (two["52"]["inputs"]["model"], two["52"]["inputs"]["positive"], two["56"]["inputs"]["conditioning"]) == (["82", 0], ["82", 1], ["82", 1])
+    assert {n for n in two_t if two_t[n] != two[n]} <= {"70", "72", "74", "76", "77", "82"} and not dangling(two)
+    for wrong in (None, pair[:1]):
+        try:
+            build_workflow(name=duo, prompt="F", regions=wrong)
+            raise AssertionError("a frame of two must name both")
+        except ValueError:
+            pass
+    assert "82" not in fr and build_workflow(name="krea2_story_frame", prompt="F", regions=pair) == build_workflow(name="krea2_story_frame", prompt="F"), \
+        "a frame of one ignores regions"
+    plate = build_workflow(name="krea2_story_plate", prompt="E")
+    assert plate["70"]["inputs"]["text"] == "E" and (plate["51"]["inputs"]["width"], plate["51"]["inputs"]["height"]) == (1664, 960)
     print("workflow_builder self-check ok")
