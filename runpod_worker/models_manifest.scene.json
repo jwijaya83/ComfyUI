@@ -30,16 +30,10 @@
     "note": "H3's Lightning (turbo) LoRA (~0.6GB), LoraLoaderModelOnly 145, switched on by 146: 6 steps instead of 20. A community release: mirror it into jwijaya17/aichat if the endpoint shouldn't depend on that repo."
   },
   {
-    "repo_id": "jwijaya17/aichat",
-    "filename": "h3_songHye_songkyexho_young_woman.safetensors",
-    "target": "loras/h3_songHye_songkyexho_young_woman.safetensors",
-    "note": "PERSONA: Song Hye's H3 LoRA (~0.16GB), LoraLoaderModelOnly 160 in minimax_h3_lora+r2v_hybrid (God mode, ai-chat v1.1.2); a job sets its name and strength (video_config.h3). Uploaded to the model repo by hand (ai-chat v1.1.2 plan step G0)."
-  },
-  {
     "repo_id": "Comfy-Org/MiniMax-Music-3",
     "filename": "diffusion_models/minimax_music3_dit_int8_convrot.safetensors",
     "target": "diffusion_models/minimax_music3_dit_int8_convrot.safetensors",
-    "note": "MiniMax Music 3's DiT, int8 convrot (~2.5GB). UNETLoader 6 in minimax_music3_narration (God mode's narration, ai-chat v1.1.2). The blueprint names the fp16 file; this is the one on disk."
+    "note": "MiniMax Music 3's DiT, int8 convrot (~2.5GB). UNETLoader 6 in minimax_music3_narration (the Score's compose, ai-chat v1.1.3). The blueprint names the fp16 file; this is the one on disk."
   },
   {
     "repo_id": "Comfy-Org/MiniMax-Music-3",

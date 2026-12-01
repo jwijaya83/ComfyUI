@@ -2571,6 +2571,7 @@ async def init_builtin_extra_nodes():
         "nodes_sam3d_body.py",
         "nodes_marigold.py",
         "nodes_krea2_regional_lora.py",
+        "nodes_ltx_regional_lora.py",
     ]
 
     import_failed = []

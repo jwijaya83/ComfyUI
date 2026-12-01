@@ -191,6 +191,7 @@ def _render_comfy(job, on_progress):
         shot_size=job.get("shotSize"),
         shot_angle=job.get("shotAngle"),
         regions=job.get("regions"),
+        turns=job.get("turns"),
     )
 
     prompt_id, client_id = submit_prompt(workflow)

@@ -102,9 +102,8 @@ how the queue path is smoke-tested on a box with no GPU.
   `ref_images.ref_image_0…N-1` point at the first N loaders, every other `ref_image_*` key
   is removed, and the leftover loaders are dropped from the graph (ComfyUI would otherwise
   look for the export's test pictures they name). Their order is the prompt's
-  `<Picture N>` numbering. An EMPTY `refImages` list wires none and drops every loader (a God
-  moment of her alone, ai-chat v1.1.2); only a call with no list keeps the template's own
-  wiring. Template names may contain `+` (`_safe_name`). A scene's reference VIDEOS (`refVideos: [{ url, name }]`, ai-chat
+  `<Picture N>` numbering. An EMPTY `refImages` list wires none and drops every loader; only a
+  call with no list keeps the template's own wiring. A scene's reference VIDEOS (`refVideos: [{ url, name }]`, ai-chat
   milestone D) are fetched the same way and wired through `refVideoLoaders` (three
   `VHS_LoadVideo`, 24 fps, capped at 124 frames, so H3 never cuts one): video i's frames on
   `ref_videos.ref_video_i` and its soundtrack on `ref_video_audios.ref_video_audio_i` of the
@@ -231,13 +230,7 @@ how the queue path is smoke-tested on a box with no GPU.
   endpoint's must (`Comfy-Org/Krea-2` too). The main pool keeps `models_manifest.json` and never runs
   H3; one dev GPU can drain all four lanes with both manifests merged, and pays for the model swaps. On the RTX 4080
   (16 GB) a 6 s, two-picture H3 scene took 103 s with the model loads and 68 s warm.
-- **God mode's template** (ai-chat v1.1.2): `minimax_h3_lora+r2v_hybrid` is the H3 graph above
-  with her character LoRA on `LoraLoaderModelOnly` 160 (the job's `loraName` / `loraStrength`;
-  145 stays the Lightning LoRA), 0–2 reference sheets on loaders 151 and 152, no video loaders,
-  3:4 at 0.4 MP (576×736), up to 20 s (481 frames). A God job sends `useReferenceImage: false`,
-  or the worker would fetch the persona's old reference picture for nothing. Her LoRA,
-  `h3_songHye_songkyexho_young_woman.safetensors`, is in the scene manifest (`jwijaya17/aichat`).
-- **God mode's narration** (ai-chat v1.1.2 W3): `minimax_music3_narration`, a kind `audio` job, is
+- **Music 3** (ai-chat v1.1.2 W3; the Score's compose since v1.1.3): `minimax_music3_narration`, a kind `audio` job, is
   the Music 3 blueprint's graph with the int8 DiT on disk: the job's `positive` (the script) goes in
   the lyrics box (node 45), its `caption` (the narrator's voice) in the caption box (44, the meta's
   `captionNode`), `durationSeconds` in `max_duration` (46). The latent's length is the encoder's own
@@ -261,6 +254,13 @@ how the queue path is smoke-tested on a box with no GPU.
     is the scene with no trigger, and a region's prompt is its lead's trigger alone (measured as like them as a line
     of their look). A job naming fewer regions than the template has is refused: it would draw the template's own
     test people. It crops as `krea2_story_frame` (the same meta tables, held equal by the self-check).
+  - `ltx2.5_two` (2026-11-30, ai-chat backlog #136): a chat's talking clip of her and one person from her life,
+    `basic_workflow` node for node except that LoraLoader 4990 gives way to `LTXRegionalLoRA` 5107
+    (`comfy_extras/nodes_ltx_regional_lora.py`) between UNET 5012 and the guider 4828 / conditioning 1241. The job's
+    `regions` fill its LoRAs and region prompts 5105 (left, hers: her LTX LoRA, trigger and face) and 5106 (right,
+    theirs: no LoRA, their face), as on the Krea frames, and its `turns` (`2@0 1@3.7`: whose LoRA voices the audio
+    from when) go into the node's `turns`. Halves: SolidMask 5101–5102 into MaskComposite 5103 (left) / 5104
+    (right) at 576×768, which the node scales to the latent, so full-hi's 864×1152 takes the same masks.
   - `minimax_h3_story_audio` (384×224): a voice take (a sheet and a place, nothing else); an audio take until
     2026-11-24, when the studio stopped making them (`refImages` = the sheets, plate and frame in `<Picture>` order on loaders 151–156; `refAudios` = the
     voices in `<Audio>` order on `LoadAudio` 161–163, wired as `ref_audios.ref_audio_i`; `guideImage` = the

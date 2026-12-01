@@ -89,12 +89,15 @@ class GatedHook(BypassForwardHook):
         down, alpha = adapter.weights[1], adapter.weights[2]
         self.scale = strength * (alpha / down.shape[0] if alpha is not None else 1.0)
 
+    def gate(self):
+        """This layer's gate now: a (1, L, 1) tensor, a number, or None for off."""
+        if self.joint:
+            return self.state.gates[self.person]
+        return 1 if self.state.text_on == self.person else None  # a txtfusion layer: on while its person's prompt is fused
+
     def _bypass_forward(self, x, *args, **kwargs):
         out = self.original_forward(x, *args, **kwargs)
-        if self.joint:
-            g = self.state.gates[self.person]
-        else:  # a txtfusion layer: on while its person's prompt is fused
-            g = 1 if self.state.text_on == self.person else None
+        g = self.gate()
         if g is None:
             return out
         up, down = self.adapter.weights[0].to(out.dtype), self.adapter.weights[1].to(x.dtype)

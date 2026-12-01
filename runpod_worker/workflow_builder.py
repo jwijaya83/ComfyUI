@@ -27,9 +27,8 @@ SEED_DURATION_SECONDS = 20
 
 
 def _safe_name(name):
-    # `+` is kept: God mode's template is minimax_h3_lora+r2v_hybrid (ai-chat v1.1.2 W1). `.` too:
-    # ltx2.5_seed_injection. With no `/` a name can't leave WORKFLOWS_DIR.
-    s = re.sub(r"[^a-zA-Z0-9_+.-]", "", str(name))
+    # `.` is kept: ltx2.5_seed_injection. With no `/` a name can't leave WORKFLOWS_DIR.
+    s = re.sub(r"[^a-zA-Z0-9_.-]", "", str(name))
     if not s:
         raise ValueError(f"Invalid workflow name: {name}")
     return s
@@ -69,6 +68,7 @@ def build_workflow(
     shot_size=None,
     shot_angle=None,
     regions=None,
+    turns=None,
 ):
     safe = _safe_name(name)
     with open(os.path.join(WORKFLOWS_DIR, f"{safe}.json")) as f:
@@ -180,8 +180,8 @@ def build_workflow(
     # its uploaded picture, and every other ref_image key is removed. The order is the
     # prompt's <Picture N> numbering. The loaders left over are dropped: nothing reads them,
     # but ComfyUI would still look for the export's test pictures they name. An EMPTY list is
-    # a job with no pictures (a God moment of her alone, v1.1.2), so every loader goes; only
-    # a call with no list at all keeps the template's own wiring.
+    # a job with no pictures, so every loader goes; only a call with no list at all keeps the
+    # template's own wiring.
     refs_node, loaders = meta.get("refImageNode"), meta.get("refImageLoaders") or []
     if ref_images is not None and refs_node in workflow:
         if len(ref_images) > len(loaders):
@@ -273,6 +273,9 @@ def build_workflow(
         for i, (r, node) in enumerate(zip(regions, nodes), 1):
             workflow[regional]["inputs"].update({f"lora_{i}": r.get("loraName") or "None", f"strength_{i}": float(r.get("loraStrength", 1))})
             workflow[node]["inputs"]["text"] = r["positive"]
+        # A talking clip of two (ai-chat 2026-11-30, LTXRegionalLoRA): whose LoRA voices the clip from when ('2@0 1@3.1').
+        if turns and "turns" in workflow[regional]["inputs"]:
+            workflow[regional]["inputs"]["turns"] = str(turns)
 
     # REFMODS (ai-chat milestone D, custom_nodes/aichat_refmod): a reference's prepared pixels
     # and latents, made once. `refmods` = {"image": [...], "video": [...]}, a file or None per
@@ -380,30 +383,18 @@ if __name__ == "__main__":
     assert (rmi_sized["4"]["inputs"]["width"], rmi_sized["4"]["inputs"]["height"]) == (480, 640)
     assert h3["136"]["inputs"]["ref_image_size"] == "match", "a sheet's refmod resizes as 'match' does"
 
-    # God mode's template (ai-chat v1.1.2 W1): a name with `+` loads; her alone (an empty list)
-    # drops both loaders; one or two sheets wire 151 and 152 in order; her LoRA lands on node 160
-    # and nowhere else (145 is the Lightning LoRA); 20 s snaps to 481 frames in node 131.
-    god, god_t = "minimax_h3_lora+r2v_hybrid", template("minimax_h3_lora+r2v_hybrid")
+    # No pictures (an empty list): every loader goes and nothing is left pointing at one.
     dangling = lambda g: [k for n in g.values() for k, v in n["inputs"].items() if isinstance(v, list) and v and v[0] not in g]  # noqa: E731
-    alone = build_workflow(name=god, prompt="G", ref_images=[], lora_name="h3_x.safetensors", lora_strength=0.8, duration_seconds=20)
-    assert not [k for k in alone["136"]["inputs"] if k.startswith("ref_images.")], "her alone: no pictures wired"
-    assert "151" not in alone and "152" not in alone and not dangling(alone), "both loaders dropped, nothing dangling"
-    assert (alone["160"]["inputs"]["lora_name"], alone["160"]["inputs"]["strength_model"]) == ("h3_x.safetensors", 0.8)
-    assert all(alone[n] == god_t[n] for n in ("145", "127", "141", "146")), "Lightning, checkpoint and switches as exported"
-    assert alone["138"]["inputs"]["value"] == "G" and alone["132"]["inputs"]["value"] == 20.0 and alone["129"] == god_t["129"]
-    two = build_workflow(name=god, prompt="G", ref_images=["a.png", "b.png"])
-    assert {k: v for k, v in two["136"]["inputs"].items() if k.startswith("ref_images.")} == {
-        "ref_images.ref_image_0": ["151", 0], "ref_images.ref_image_1": ["152", 0]}
-    assert (two["151"]["inputs"]["image"], two["152"]["inputs"]["image"]) == ("a.png", "b.png") and not dangling(two)
-    one = build_workflow(name=god, prompt="G", ref_images=["a.png"])
-    assert "152" not in one and one["136"]["inputs"]["ref_images.ref_image_0"] == ["151", 0] and not dangling(one)
+    bare = build_workflow(name="minimax_h3_r2v_hybrid", prompt="P", ref_images=[])
+    assert not [k for k in bare["136"]["inputs"] if k.startswith("ref_images.")], "no pictures wired"
+    assert not {"137", "148", "147", "151", "152"} & set(bare) and not dangling(bare), "every loader dropped, nothing dangling"
     frames = lambda s: max(5, round(s * 24)) + (5 - (max(5, round(s * 24)) % 17)) % 17  # noqa: E731  node 131's expression
-    assert god_t["131"]["inputs"]["expression"] == "max(5, round(a * 24)) + (5 - (max(5, round(a * 24)) % 17)) % 17"
+    assert h3_t["131"]["inputs"]["expression"] == "max(5, round(a * 24)) + (5 - (max(5, round(a * 24)) % 17)) % 17"
     assert frames(20) == 481 and frames(10) == 243
 
-    # The narration (ai-chat v1.1.2 W3): the script into the lyrics box, the narrator into the
-    # caption box, the clip's seconds into max_duration; the seeds as exported, and the latent as
-    # long as the encoder's own sequence (the DiT zero-pads a longer one).
+    # Music 3 (ai-chat v1.1.2 W3; the Score's compose since): the script into the lyrics box, the
+    # narrator into the caption box, the clip's seconds into max_duration; the seeds as exported, and
+    # the latent as long as the encoder's own sequence (the DiT zero-pads a longer one).
     nar, nar_t = build_workflow(name="minimax_music3_narration", prompt="[Verse]\nS", caption="C", duration_seconds=15,
                                 filename_prefix="p"), template("minimax_music3_narration")
     assert (nar["45"]["inputs"]["value"], nar["44"]["inputs"]["value"], nar["46"]["inputs"]["value"]) == ("[Verse]\nS", "C", 15.0)
@@ -500,6 +491,21 @@ if __name__ == "__main__":
     assert (side["lora_1"], side["lora_2"], side["strength_2"]) == ("a.safetensors", "None", 0.0), "a side character has no LoRA"
     assert "82" not in fr and build_workflow(name="krea2_story_frame", prompt="F", regions=pair) == build_workflow(name="krea2_story_frame", prompt="F"), \
         "a frame of one ignores regions"
+    # A talking clip of two (2026-11-30): basic_workflow with her LoRA moved into LTXRegionalLoRA, her region left and
+    # the side character's right with none, `turns` into the node; frames, size, frame and seed as for one.
+    lt, lt_t = build_workflow(name="ltx2.5_two", prompt="B", duration_seconds=5, width=864, height=1152, filename_prefix="p",
+                              reference_image="frame_f.png", regions=[pair[0], {"loraName": None, "loraStrength": 0, "positive": "a grey man"}],
+                              turns="2@0 1@2.4"), template("ltx2.5_two")
+    n = lt["5107"]["inputs"]
+    assert (n["lora_1"], n["strength_1"], n["lora_2"], n["strength_2"], n["turns"]) == ("a.safetensors", 1.0, "None", 0.0, "2@0 1@2.4")
+    assert (lt["2483"]["inputs"]["text"], lt["5105"]["inputs"]["text"], lt["5106"]["inputs"]["text"]) == ("B", "a_trigger", "a grey man")
+    assert (n["mask_1"], n["mask_2"], lt_t["5104"]["inputs"]["x"], lt_t["5102"]["inputs"]["width"]) == (["5103", 0], ["5104", 0], 288, 288), "left, then right"
+    assert (lt["4828"]["inputs"]["model"], lt["1241"]["inputs"]["positive"], n["model"], n["base"]) == (["5107", 0], ["5107", 1], ["5012", 0], ["2483", 0])
+    assert "4990" not in lt and not dangling(lt) and lt["4979"]["inputs"]["value"] == 121 and lt["2004"]["inputs"]["image"] == "frame_f.png"
+    assert {k: v for k, v in lt_t.items() if k not in ("4990", "4828", "1241") and not k.startswith("51")} == \
+        {k: v for k, v in template("basic_workflow").items() if k not in ("4990", "4828", "1241")}, "otherwise basic_workflow, node for node"
+    assert build_workflow(name="ltx2.5_two", prompt="B", regions=pair)["5107"]["inputs"]["turns"] == "1", "no turns: hers alone"
+    assert "turns" not in build_workflow(name=duo, prompt="F", regions=pair, turns="1@0 2@1")["82"]["inputs"], "a picture has no turns"
     plate = build_workflow(name="krea2_story_plate", prompt="E")
     assert plate["70"]["inputs"]["text"] == "E" and (plate["51"]["inputs"]["width"], plate["51"]["inputs"]["height"]) == (1664, 960)
     print("workflow_builder self-check ok")

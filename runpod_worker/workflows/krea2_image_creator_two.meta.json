@@ -1,0 +1,13 @@
+{
+  "positivePromptNode": "70",
+  "widthNode": "51",
+  "heightNode": "51",
+  "seedNodes": [
+    "52"
+  ],
+  "regionalNode": "82",
+  "regionPromptNodes": [
+    "76",
+    "77"
+  ]
+}

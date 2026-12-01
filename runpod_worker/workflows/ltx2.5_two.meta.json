@@ -1,0 +1,20 @@
+{
+  "positivePromptNode": "2483",
+  "negativePromptNode": "2612",
+  "framesNode": "4979",
+  "fpsNode": "4978",
+  "widthNode": "3059",
+  "heightNode": "3059",
+  "referenceImageNode": "2004",
+  "bypassReferenceImageNode": "4977",
+  "defaultReferenceImage": "person.jpg",
+  "saveVideoNode": "4852",
+  "seedNodes": [
+    "4832"
+  ],
+  "regionalNode": "5107",
+  "regionPromptNodes": [
+    "5105",
+    "5106"
+  ]
+}
