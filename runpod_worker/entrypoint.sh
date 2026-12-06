@@ -16,7 +16,7 @@ set -uo pipefail
 MOCK="${MOCK_COMFY:-0}"
 
 echo "[entrypoint] boot: worker=${WORKER_ID:-comfy-worker} intake=${QUEUE_DRIVER:-runpod} mock=${MOCK} report-target=${CHAT_API_INTERNAL_URL:-https://api.justinwijaya.com}"
-echo "[entrypoint] gcs: response=${GCS_BUCKET_RESPONSE:-${GCS_BUCKET:-video-response}} seed=${GCS_BUCKET_SEED:-${GCS_SEED_BUCKET:-video-seed}} creds=$( [ -n "${RUNPOD_SECRET_gcs_api_key:-}${GCS_SA_KEY_JSON:-}${GCS_KEY_FILE:-}${GOOGLE_APPLICATION_CREDENTIALS:-}" ] && echo present || echo MISSING )"
+echo "[entrypoint] gcs: response=${GCS_BUCKET_RESPONSE:-${GCS_BUCKET:-video-response}} creds=$( [ -n "${RUNPOD_SECRET_gcs_api_key:-}${GCS_SA_KEY_JSON:-}${GCS_KEY_FILE:-}${GOOGLE_APPLICATION_CREDENTIALS:-}" ] && echo present || echo MISSING )"
 
 if [ "$MOCK" = "1" ]; then
   echo "[entrypoint] MOCK_COMFY=1 — skipping model fetch + ComfyUI boot (ffmpeg renders)"

@@ -9,10 +9,11 @@ mints a FRESH short-lived V4 signed READ url from it on EVERY read (dto.signedMe
 READ side now, NOT here. (Returning a pre-signed https url here would rot after its TTL
 with nothing for chat-api to re-sign from — the exact bug this avoids.)
 
-Two buckets (both project aichat-500601, SA gcs-api-user@aichat-500601.iam.
-gserviceaccount.com, role roles/storage.objectAdmin):
-  - GCS_BUCKET       chat-response renders (per-turn video)  ->  "video-response"
-  - GCS_SEED_BUCKET  admin seed-video container clips        ->  "video-seed"
+Buckets (project aichat-500601, SA gcs-api-user@aichat-500601.iam.gserviceaccount.com,
+role roles/storage.objectAdmin):
+  - GCS_BUCKET                 chat-response renders (per-turn video)  ->  "video-response"
+  - GCS_BUCKET_IMAGE_RESPONSE  finished pictures (a Krea 2 job)        ->  "image-response"
+  - GCS_BUCKET_REFMOD          refmods (a derived cache)               ->  "refmods"
 
 Auth — first source that resolves wins (uploads need objectAdmin; the local `selftest`
 also signs a probe url, which needs the SA private key default-compute creds lack):
@@ -25,7 +26,7 @@ also signs a probe url, which needs the SA private key default-compute creds lac
 Run this module directly to wire/verify the upload locally, e.g.:
   export GCS_KEY_FILE=~/Downloads/aichat-500601-XXXX.json
   python gcs.py selftest --bucket video-response
-  python gcs.py upload path/to/clip.mp4 --bucket video-seed
+  python gcs.py upload path/to/clip.mp4 --bucket video-response
 """
 import json
 import os
@@ -36,12 +37,11 @@ from datetime import timedelta
 # Canonical buckets for this deployment (project aichat-500601) are baked as defaults
 # so the RunPod endpoint only needs creds set, not bucket names. Override per env.
 #
-# GCS_BUCKET_RESPONSE / GCS_BUCKET_SEED are the names ai-chat's docker-compose and
-# .env already use for render-worker + chat-api; GCS_BUCKET / GCS_SEED_BUCKET are this
-# worker's original ones. Accept BOTH so one env vocabulary drives every service, and
-# an operator can't half-configure a bucket by picking the other spelling.
+# GCS_BUCKET_RESPONSE is the name ai-chat's docker-compose and .env use; GCS_BUCKET is
+# this worker's original one. Accept BOTH so one env vocabulary drives every service, and
+# an operator can't half-configure the bucket by picking the other spelling. (The seed
+# library's video-seed bucket went with it, ai-chat 2026-12-02.)
 GCS_BUCKET = os.environ.get("GCS_BUCKET_RESPONSE") or os.environ.get("GCS_BUCKET", "video-response")
-GCS_SEED_BUCKET = os.environ.get("GCS_BUCKET_SEED") or os.environ.get("GCS_SEED_BUCKET", "video-seed")
 # Where a finished PICTURE goes (a Krea 2 job): image-response, the image twin of
 # video-response. render-plane copies an approved one into image-seed.
 GCS_BUCKET_IMAGE_RESPONSE = os.environ.get("GCS_BUCKET_IMAGE_RESPONSE") or "image-response"
@@ -178,7 +178,7 @@ def log_config():
     probe the bucket over the network: roles/storage.objectAdmin grants object perms
     but not storage.buckets.get, so a live bucket.exists() check would false-negative.
     """
-    if not GCS_BUCKET and not GCS_SEED_BUCKET:
+    if not GCS_BUCKET:
         raise RuntimeError("GCS not configured: set GCS_BUCKET (response bucket)")
     try:
         _ensure_creds()
@@ -189,7 +189,6 @@ def log_config():
     print(
         f"[gcs] response={GCS_BUCKET or '(unset)'} "
         f"images={GCS_BUCKET_IMAGE_RESPONSE or '(unset)'} refmods={GCS_BUCKET_REFMOD or '(unset)'} "
-        f"seed={GCS_SEED_BUCKET or GCS_BUCKET or '(unset)'} "
         f"prefix={GCS_PREFIX or '(none)'} deliver=gs://ref (chat-api signs on read)",
         flush=True,
     )

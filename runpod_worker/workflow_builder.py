@@ -19,15 +19,14 @@ import re
 
 WORKFLOWS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "workflows")
 
-# The length of a seed clip when the job doesn't say (mirrors render-plane's
-# SEED_DURATION_SECONDS — this worker is stateless and can't import it). Seeds are no
-# longer all this long: a full render follows its line, so render-plane sends the source
-# seed's real length as `sourceSeconds`, and this is only the fallback for an older caller.
+# The length of a kept clip when the job doesn't say: render-plane sends its real length as
+# `sourceSeconds`, so this is only the fallback for an older caller (the seed library's
+# clips were all 20 s).
 SEED_DURATION_SECONDS = 20
 
 
 def _safe_name(name):
-    # `.` is kept: ltx2.5_seed_injection. With no `/` a name can't leave WORKFLOWS_DIR.
+    # `.` is kept: ltx2.5_two. With no `/` a name can't leave WORKFLOWS_DIR.
     s = re.sub(r"[^a-zA-Z0-9_.-]", "", str(name))
     if not s:
         raise ValueError(f"Invalid workflow name: {name}")
@@ -411,20 +410,6 @@ if __name__ == "__main__":
     assert changed <= {"2483", "4990", "4979", "3059", "4977", "2004", "4852"}, changed
     assert ltx["4832"] == ltx_t["4832"], "the fixed seed"
     assert ltx["4990"]["inputs"]["strength_model"] == ltx_t["4990"]["inputs"]["strength_model"]
-
-    # ltx2.5_seed_injection (ai-chat 2026-11-09): a reuse that also opens on its own frame. The seed
-    # clip into 5007, the frame into 5021, both capped to the line's length; nothing else moves.
-    inj, inj_t = build_workflow(
-        name="ltx2.5_seed_injection", prompt="R", lora_name="x.safetensors", duration_seconds=5,
-        width=576, height=768, filename_prefix="p", source_video="seed_s.mp4", source_seconds=10,
-        reference_image="frame_f.png",
-    ), template("ltx2.5_seed_injection")
-    assert (inj["5007"]["inputs"]["video"], inj["5021"]["inputs"]["image"]) == ("seed_s.mp4", "frame_f.png")
-    assert inj["4979"]["inputs"]["value"] == inj["5007"]["inputs"]["frame_load_cap"] == 121
-    assert 0 <= inj["5007"]["inputs"]["skip_first_frames"] <= 240 - 121
-    assert inj["5024"]["inputs"]["latent"] == ["5009", 0] and inj["4528"]["inputs"]["video_latent"] == ["5024", 0]
-    changed = {n for n in inj_t if inj_t[n] != inj[n]}
-    assert changed <= {"2483", "4990", "4979", "5007", "5021", "4852"}, changed
 
     # v1.1.4's story takes (milestone 0's recipes). An audio take: the sheets, plate and frame as pictures in
     # order, the voices on ref_audios in order, the frame on its guide; the 25 s cap is H3's grid (600 frames).

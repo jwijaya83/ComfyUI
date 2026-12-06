@@ -60,11 +60,11 @@ def _download(url, timeout=300, headers=None):
 def _chat_api_asset(pathname):
     """Fetch an asset from chat-api's header-guarded /internal routes.
 
-    The FALLBACK path. chat-api hands us signed GCS urls for the seed clip whenever GCS
-    is on (renderQueue.js resolves them at enqueue), but with GCS off — or for an older
-    un-mirrored seed, or a persona reference, which is never mirrored — the queue payload
-    carries only an id/slug and the bytes live on chat-api's disk. Same endpoints
-    render-worker used, same x-internal-token guard.
+    The FALLBACK path. render-plane hands us a signed GCS url for a kept clip whenever GCS
+    is on (renderQueue.js resolves it at enqueue), but with GCS off — or for a persona
+    reference, which is never in a bucket — the queue payload carries only an id/slug and
+    the bytes live on render-plane's disk. Same endpoints render-worker used, same
+    x-internal-token guard.
     """
     return _download(
         f"{config.CHAT_API_URL}{pathname}",
@@ -73,10 +73,10 @@ def _chat_api_asset(pathname):
 
 
 def _resolve_assets(job):
-    """Pick THE ONE conditioning input, by render.js's precedence: seed reuse > persona
-    reference (seed generation) > img2video reference. Each may arrive either as a URL
-    chat-api pre-resolved (the remote/runpod shape) or as a bare id/slug we fetch from
-    chat-api ourselves (the redis/http shape)."""
+    """Pick THE ONE conditioning input, by render-plane's precedence: a kept clip's reuse >
+    img2video reference. Each may arrive either as a URL render-plane pre-resolved (the
+    remote/runpod shape) or as a bare id/slug we fetch from render-plane ourselves (the
+    redis/http shape)."""
     reference_image = job.get("referenceImage")
     source_video = None
     use_ref = job.get("useReferenceImage", True) is not False
@@ -94,23 +94,6 @@ def _resolve_assets(job):
             origin = f"seed {seed_id}"
         source_video = upload_video(data, filename=f"seed_{job.get('sourceSeedId', 'src')}.mp4")
         print(f"↺ job {job_id} latent-injects {origin} -> {source_video}", flush=True)
-        # ltx2.5_seed_injection (ai-chat 2026-11-09): the reuse also opens on a frame of its own,
-        # sent by url. latent_injection is never sent one, so it never fetches the persona's.
-        if use_ref and job.get("referenceImageUrl"):
-            fname = job.get("referenceImageFilename") or "reference.png"
-            reference_image = upload_image(_download(job["referenceImageUrl"]), filename=fname)
-            report({"jobId": job_id, "status": "running", "referenceImage": fname})
-    elif job.get("personaReferenceUrl") or job.get("personaReference"):
-        # Seed generation: condition on the persona's own picture (the IC-LoRA sheet).
-        slug = job.get("personaReference") or "persona"
-        data = (
-            _download(job["personaReferenceUrl"])
-            if job.get("personaReferenceUrl")
-            else _chat_api_asset(f"/internal/persona-reference/{slug}")
-        )
-        fname = f"{slug}.reference.png"
-        reference_image = upload_image(data, filename=fname)
-        report({"jobId": job_id, "status": "running", "referenceImage": fname})
     elif use_ref and (job.get("referenceImageUrl") or job.get("personalitySlug")):
         # img2video: condition on the persona's reference picture.
         if job.get("referenceImageUrl"):
@@ -326,9 +309,7 @@ def process_job(job, rp_event=None, on_settled=None):
                 gpu_seconds += time.monotonic() - started
             # One naming scheme for every intake: chat_<jobId> plus the extension of the
             # file ComfyUI wrote (.mp4, a Krea 2 .png, Music 3's .flac), in the response
-            # bucket, or image-response for a picture. chat-api owns what happens next —
-            # for an admin seed render it server-side-copies the object into video-seed
-            # and reclaims this one (seedService.mirrorCompletedSeedRender).
+            # bucket, or image-response for a picture. render-plane owns what happens next.
             ext = os.path.splitext(produced)[1].lower() or ".mp4"
 
             def uploaded(output_url):

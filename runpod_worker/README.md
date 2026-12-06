@@ -78,7 +78,7 @@ from it (GPU filter = Ada, see caveats) and POST jobs to
 ## Job input contract (`event["input"]`)
 
 What chat-api's `runpod` queue driver sends. The asset fields (`referenceImageUrl`,
-`sourceVideoUrl`, `personaReferenceUrl`) are **public download URLs** the worker GETs
+`sourceVideoUrl`) are **public download URLs** the worker GETs
 directly: chat-api serves them from `PUBLIC_BASE/internal/…` with `INTERNAL_TOKEN` in
 the `?t=` query string, so the worker needs no chat-api credentials or headers (it
 never calls back for files, and no GCS is required on the chat-api side).
@@ -86,9 +86,9 @@ never calls back for files, and no GCS is required on the chat-api side).
 | field | required | notes |
 |---|---|---|
 | `jobId` | ✓ | render_jobs row id; used in status reports + output filename |
-| `workflow` | ✓ | `basic_workflow` \| `latent_injection` \| `seed_workflow` |
+| `workflow` | ✓ | a template in `workflows/` (`basic_workflow`, `latent_injection`, …) |
 | `positive` | ✓* | the ComfyUI prompt (falls back to `dialogue`) |
-| `dialogue` | | spoken line; fallback prompt for non-seed turns |
+| `dialogue` | | spoken line; fallback prompt |
 | `durationSeconds` | | snapped to LTX 8n+1 frame count |
 | `loraName` | | persona LoRA |
 | `chatId` | | output filename prefix `ltx23/chat_<id>` |
@@ -96,7 +96,6 @@ never calls back for files, and no GCS is required on the chat-api side).
 | `useReferenceImage` | | default true |
 | `referenceImageUrl` | | i2v reference (chat-api picks from the pool) |
 | `sourceVideoUrl` (+`sourceSeedId`) | | latent injection (reuse) |
-| `personaReferenceUrl` | | seed-gen IC-LoRA sheet |
 
 Returns `{ jobId, status, outputUrl }`; also reports the same to the webhook. `outputUrl`
 is the **durable `gs://bucket/object` ref** (never expires); chat-api stores it and mints a
@@ -133,11 +132,10 @@ drop-in replacement for that service's compose environment block.
 | `GCS_KEY_FILE` *or* `GOOGLE_APPLICATION_CREDENTIALS` | alternative to the above: path to an SA key file (used for local testing) |
 | `GCS_BUCKET` (or `GCS_BUCKET_RESPONSE`) | response bucket — per-turn renders (**default `video-response`**) |
 | `GCS_BUCKET_IMAGE_RESPONSE` | where a finished picture (a Krea 2 job) goes (**default `image-response`**) |
-| `GCS_SEED_BUCKET` (or `GCS_BUCKET_SEED`) | seed-video bucket (**default `video-seed`**); unset → falls back to `GCS_BUCKET` |
 | `GCS_PREFIX` | object prefix (default `renders`). **Set it EMPTY when replacing render-worker** — that service wrote at the bucket root, and a prefix would split one bucket across two layouts |
 | `GCS_SIGN` | `1` (default) — signs the local `selftest` probe url; does **not** affect delivery (renders always return a durable `gs://` ref chat-api signs on read) |
 
-The two bucket names are **baked as defaults** (this deployment's canonical buckets in
+The bucket names are **baked as defaults** (this deployment's canonical buckets in
 project `aichat-500601`), so the endpoint normally only needs the creds secret set.
 Creds resolve in order: `GOOGLE_APPLICATION_CREDENTIALS` → `GCS_KEY_FILE` (both paths)
 → inline JSON in `GCS_SA_KEY_JSON` → `RUNPOD_SECRET_gcs_api_key` (written to a temp file
@@ -158,9 +156,7 @@ shared `MEDIA_DIR` instead; with **neither** it exits. Creds are checked offline
 
 **Nothing under `models/` is baked into the image** — every file, including the persona
 LoRAs, comes from **RunPod's Model Caching** at boot (~42 GB), keeping the image ~16 GB
-instead of ~65 GB. (The image runs the **per-turn** render path — `basic_workflow` /
-`latent_injection`. The admin seed-video workflow runs on the host, so its 384 LoRA +
-IC-LoRA are intentionally not fetched here.)
+instead of ~65 GB.
 
 **1. Enable Model Caching on the endpoint** and add the **one** PUBLIC repo
 `jwijaya17/aichat` (every file lives under it, so a single cache entry covers them all;
@@ -207,10 +203,9 @@ export GCS_KEY_FILE=~/Downloads/aichat-500601-XXXX.json   # your local SA key fi
 
 # Prove creds + bucket + V4 signing round-trip (uploads a tiny object, GETs it, deletes it):
 ./.venv/bin/python gcs.py selftest --bucket video-response
-./.venv/bin/python gcs.py selftest --bucket video-seed
 
 # Upload a real file and print its signed URL:
-./.venv/bin/python gcs.py upload path/to/seed.mp4 --bucket video-seed
+./.venv/bin/python gcs.py upload path/to/clip.mp4 --bucket video-response
 ```
 
 To rehearse the RunPod path (secret injected as an env var, no key file), set
@@ -240,8 +235,3 @@ To rehearse the RunPod path (secret injected as an env var, no key file), set
    `RUNPOD_API_KEY` on chat-api and it POSTs each job to this endpoint's `/run`. Asset
    URLs are PUBLIC chat-api URLs (`PUBLIC_BASE/internal/…?t=INTERNAL_TOKEN`), so
    `PUBLIC_BASE` must be reachable from RunPod and `INTERNAL_TOKEN` must match.
-6. **`seed_workflow.json` is not runnable in this image.** It still loads the old
-   `ltx-2.3-22b-dev-fp8` checkpoint plus the 384 distilled LoRA and
-   `ltx-2.3-22b-ic-lora-ingredients-0.9.safetensors`, none of which are in the manifest —
-   by design, since the admin seed-video path runs on the host. Only `basic_workflow` and
-   `latent_injection` are served here.

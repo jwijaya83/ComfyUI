@@ -149,12 +149,12 @@ how the queue path is smoke-tested on a box with no GPU.
   `failed` in seconds instead of hanging; `handler.py` skips the retry loop for a
   non-retriable (deliberate) cancel. Env mirrors render-worker: `COMFY_POLL_MS` (5000),
   `COMFY_UNREACHABLE_TRIES` (3), `COMFY_WATCH_TIMEOUT_MS` (30m), `COMFY_POLL_TIMEOUT_MS` (8s).
-- `gcs.py` — upload the MP4; returns the **durable `gs://` ref** (never expires — chat-api signs a fresh short-lived read url from it on every read, mirroring render-worker/storage.js; `GCS_SIGN` now gates only the local `selftest` round-trip). Two buckets:
+- `gcs.py` — upload the MP4; returns the **durable `gs://` ref** (never expires — chat-api signs a fresh short-lived read url from it on every read, mirroring render-worker/storage.js; `GCS_SIGN` now gates only the local `selftest` round-trip). Its buckets:
   `GCS_BUCKET` (`video-response`, per-turn), `GCS_BUCKET_IMAGE_RESPONSE` (`image-response`,
-  finished pictures), `GCS_BUCKET_REFMOD` (`refmods`, refmods: a derived cache that can be
-  wiped) and `GCS_SEED_BUCKET` (`video-seed`, seed clips) — the first and last
-  each also accept ai-chat's spelling (`GCS_BUCKET_RESPONSE` /
-  `GCS_BUCKET_SEED`) so one env vocabulary drives every service. Creds resolve
+  finished pictures) and `GCS_BUCKET_REFMOD` (`refmods`, refmods: a derived cache that can be
+  wiped); the first also accepts ai-chat's spelling (`GCS_BUCKET_RESPONSE`) so one env
+  vocabulary drives every service. (`GCS_SEED_BUCKET`, the seed library's `video-seed`, went
+  with the library, ai-chat 2026-12-02.) Creds resolve
   `GOOGLE_APPLICATION_CREDENTIALS`/`GCS_KEY_FILE` (paths) →
   inline JSON in `GCS_SA_KEY_JSON`/`RUNPOD_SECRET_gcs_api_key` (RunPod injects the
   `gcs_api_key` secret under the latter). Run it directly to wire/verify locally:
@@ -206,12 +206,6 @@ how the queue path is smoke-tested on a box with no GPU.
   her head, chin, hands, shoulders and body, since a new pose made the clip morph): at 0.85 the pose and spot change and the place stays recognisable (0.9 drifts further; 0.8 only moved her face and the camera, too little; 1.0
   ignores the picture). Its size is the picture's.
   ai-chat also uses it for a reused clip's frame, drawn from the seed clip's original frame.
-- **`ltx2.5_seed_injection`** (ai-chat 2026-11-09) is `latent_injection` with a first frame: the job's
-  reference picture (`referenceImageNode` 5021 → resize → `LTXVPreprocess` → `LTXVImgToVideoInplace` 5024
-  at strength 0.7, `bypass` false in the template) laid over the seed clip's latent (5009). A reuse job
-  that sends `referenceImageUrl` gets it uploaded beside the seed clip (`_resolve_assets`); render-plane
-  sends `latent_injection` instead whenever it has no frame, because this template has no bypass switch.
-  The name's `.` is why `_safe_name` keeps dots.
 - **Every Krea 2 picture runs on the main pool** (ai-chat 2026-11-01), so `models_manifest.json`
   also has the files `krea2_image_creator` loads: Krea 2 Turbo int8, its Qwen3-VL 4B text encoder and
   VAE from the public `Comfy-Org/Krea-2` repo, and the realism LoRA + each persona's Krea 2 LoRA from
@@ -280,9 +274,10 @@ how the queue path is smoke-tested on a box with no GPU.
     they go LAST in `RENDER_LANES` (compose's default: `high,low,scene-high,scene-low,studio,scene-studio`), and a
     creator's 40-take scene never delays a chat user's photo: a `scene-low` job added behind waiting studio takes is
     still taken first. On RunPod a studio take goes to the lane's `low` endpoint.
-- **Scope = the per-turn render path only** (`basic_workflow` / `latent_injection` / `ltx2.5_seed_injection`). The
-  admin **seed-video** workflow (`seed_workflow.json`) was removed in the LTX 2.5 update —
-  seeding, if it comes back, isn't runnable in this image today.
+- **Scope = the per-turn render path only** (`basic_workflow` / `latent_injection` / `ltx2.5_two`). The
+  admin **seed-video** workflow (`seed_workflow.json`) was removed in the LTX 2.5 update, ai-chat's seed
+  library on 2026-12-02, and `ltx2.5_seed_injection` (a reuse that opened on its own frame, unused since
+  2026-11-10) with it. `ltx2.5_two`'s `.` is why `_safe_name` keeps dots.
 - `HF_HOME=/runpod-volume/huggingface-cache` (set in the Dockerfile). `fetch_models.py`
   calls `hf_hub_download` with **no** `force_download`, so a Model-Caching HIT is reused
   and only a miss downloads. It is idempotent (skips any `target` that already resolves)
@@ -385,19 +380,19 @@ MP4 and ComfyUI never boots).
   Keep the default pointing at a manifest entry when editing the templates.
 - **Assets arrive two ways, and the worker handles both.** With the `runpod` driver
   chat-api pre-resolves every asset to a URL; with the `redis`/`http` drivers the payload
-  may carry only a `sourceSeedId` / `personaReference` / `personalitySlug`, and the worker
-  fetches the bytes itself from chat-api's token-guarded `/internal/seed-media` +
+  may carry only a `sourceSeedId` / `personalitySlug`, and the worker fetches the bytes
+  itself from render-plane's token-guarded `/internal/seed-media` +
   `/internal/persona-reference` (`_chat_api_asset` in `handler.py`). Precedence is
-  render.js's: **seed reuse > persona reference > img2video reference**.
+  render-plane's: **a kept clip's reuse > img2video reference**.
 - **chat-api side is wired (push).** chat-api's `runpod` queue driver
   (`renderQueue.js` `submitRunpod`) POSTs each render job to this endpoint's `/run`
   when `QUEUE_DRIVER=runpod` + `RUNPOD_ENDPOINT_ID` + `RUNPOD_API_KEY` are set. Assets
   arrive as download URLs the handler GETs (`_download` in `handler.py`), split by type:
-  - **Seed clips (latent injection) ride as GCS SIGNED URLs** when GCS is on — chat-api
-    resolves `sourceSeedId` → the seed's `gs://` (video-seed for approved, video-response
-    for a candidate) → a signed read url (`renderQueue.js` `seedGcsUrl`), so the clip
-    downloads straight from the bucket. If GCS is off / the seed isn't mirrored, it falls
-    back to the chat-api url (`PUBLIC_BASE/internal/seed-media/…?t=INTERNAL_TOKEN`).
+  - **A kept clip (latent injection) rides as a GCS SIGNED URL** when GCS is on —
+    render-plane resolves `sourceSeedId` → its render's own `gs://` in video-response → a
+    signed read url (`renderQueue.js` `clipGsUri`), so the clip downloads straight from the
+    bucket. With GCS off it falls back to the render-plane url
+    (`PUBLIC_BASE/internal/seed-media/…?t=INTERNAL_TOKEN`).
   - **Persona reference / img2video images still ride as chat-api URLs**
     (`PUBLIC_BASE/internal/persona-reference/…?t=INTERNAL_TOKEN`) — so `PUBLIC_BASE` must
     stay internet-reachable and `INTERNAL_TOKEN` must match chat-api's.
