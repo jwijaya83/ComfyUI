@@ -160,6 +160,7 @@ def _render_comfy(job, on_progress):
         duration_seconds=(float(job["durationSeconds"]) if job.get("durationSeconds") else None),
         width=(int(job["width"]) if job.get("width") else None),
         height=(int(job["height"]) if job.get("height") else None),
+        megapixels=job.get("megapixels"),
         filename_prefix=(f"ltx23/chat_{job['chatId']}" if job.get("chatId") else None),
         source_video=source_video,
         source_seconds=(float(job["sourceSeconds"]) if job.get("sourceSeconds") else None),

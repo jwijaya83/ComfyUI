@@ -67,6 +67,12 @@
   },
   {
     "repo_id": "jwijaya17/aichat",
+    "filename": "snofs_krea_v1_6.safetensors",
+    "target": "loras/nsfw/snofs_krea_v1_6.safetensors",
+    "note": "Expression LoRA, fixed at 0.5 in krea2_photo_creator / krea2_photo_seed_injection (LoraLoaderModelOnly 80): a photo reply's face acts its feeling. Not in the model repo yet: upload by hand before FETCH_MODELS=1."
+  },
+  {
+    "repo_id": "jwijaya17/aichat",
     "filename": "krea2_yunaKoharu_yunaxkoharuz_young_woman.safetensors",
     "target": "loras/krea2_yunaKoharu_yunaxkoharuz_young_woman.safetensors",
     "note": "PERSONA: Yuna Koharu's Krea 2 LoRA (~0.2GB), loraNode 57. The template's strength is 0 (off); a job switches her on with loraStrength (video_config.krea2.strength) when she is in the picture. Uploaded by hand (plan step P2)."

@@ -53,6 +53,7 @@ def build_workflow(
     duration_seconds=None,
     width=None,
     height=None,
+    megapixels=None,
     filename_prefix=None,
     source_video=None,
     source_seconds=None,
@@ -135,6 +136,12 @@ def build_workflow(
     if height and height_node and height_node in workflow:
         inputs = workflow[height_node]["inputs"]
         inputs["height" if "height" in inputs else "custom_height"] = int(height)
+
+    # A Krea 2 picture's size when the job sends no width/height (ai-chat KREA2_MEGAPIXELS, 2026-12-17):
+    # its ResolutionSelector's megapixels, the aspect ratio the template's.
+    mp_node = meta.get("megapixelsNode")
+    if megapixels and mp_node in workflow:
+        workflow[mp_node]["inputs"]["megapixels"] = float(megapixels)
 
     # A template that takes its length in SECONDS (H3's node 132) and snaps the frames
     # itself; the framesNode/fpsNode path below is LTX's.
@@ -325,6 +332,18 @@ if __name__ == "__main__":
     krea7 = build_workflow(name="krea2_image_creator", prompt="K", seed=7)
     assert krea7["52"]["inputs"]["seed"] == 7
     assert krea7["57"]["inputs"]["strength_model"] == krea_t["57"]["inputs"]["strength_model"]
+    # A photo reply's two (ai-chat 2026-12-11): the persona's LoRA on 57, snofs fixed at 0.5 between it and ultra_real.
+    for name in ("krea2_photo_creator", "krea2_photo_seed_injection"):
+        p = build_workflow(name=name, prompt="K", lora_name="her.safetensors", lora_strength=1, reference_image="base.png")
+        assert (p["57"]["inputs"]["lora_name"], p["57"]["inputs"]["model"]) == ("her.safetensors", ["80", 0]), name
+        assert (p["80"]["inputs"]["lora_name"], p["80"]["inputs"]["strength_model"], p["80"]["inputs"]["model"]) == ("nsfw/snofs_krea_v1_6.safetensors", 0.5, ["71", 0]), name
+    assert build_workflow(name="krea2_photo_seed_injection", prompt="K", reference_image="base.png")["72"]["inputs"]["image"] == "base.png"
+    # KREA2_MEGAPIXELS: a fresh picture's ResolutionSelector; none sent keeps the template's 2.5.
+    two = [{"loraName": "her.safetensors", "loraStrength": 1, "positive": "A"}, {"loraName": None, "loraStrength": 0, "positive": "B"}]
+    for name in ("krea2_image_creator", "krea2_image_creator_two", "krea2_photo_creator"):
+        regions = two if name.endswith("_two") else None
+        assert build_workflow(name=name, prompt="K", megapixels=1.25, regions=regions)["49"]["inputs"]["megapixels"] == 1.25, name
+    assert krea["49"] == krea_t["49"] and krea_t["49"]["inputs"]["megapixels"] == 2.5
 
     # W2: two pictures wire exactly the first two loaders, in order; a job with none keeps the export's.
     h3r = build_workflow(name="minimax_h3_r2v_hybrid", prompt="P", ref_images=["sheet.png", "place.png"])

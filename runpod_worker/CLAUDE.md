@@ -94,7 +94,9 @@ how the queue path is smoke-tested on a box with no GPU.
   save). The prompt goes into `text`, or `value` on a primitive text box (H3's 138);
   `durationNode` takes the length in seconds (H3 snaps its own frames); the job's
   `loraStrength` goes into the `loraNode`'s `strength_model` (Krea 2 switches her LoRA per
-  picture); and the job's `seed`, ONLY when it sends one, into every `seedNodes` node — a
+  picture); the job's `megapixels` (ai-chat `KREA2_MEGAPIXELS`) into the `megapixelsNode`
+  ResolutionSelector of a fresh Krea 2 picture, overridden by a job's `width`/`height`;
+  and the job's `seed`, ONLY when it sends one, into every `seedNodes` node — a
   job without one keeps the template's fixed seed (only a picture drawn again after a
   rejection sends one). A scene's pictures (`refImages: [{ url, name }]` on the job,
   downloaded and uploaded in order by `handler._upload_ref_images`, INSTEAD of the one
@@ -206,6 +208,10 @@ how the queue path is smoke-tested on a box with no GPU.
   her head, chin, hands, shoulders and body, since a new pose made the clip morph): at 0.85 the pose and spot change and the place stays recognisable (0.9 drifts further; 0.8 only moved her face and the camera, too little; 1.0
   ignores the picture). Its size is the picture's.
   ai-chat also uses it for a reused clip's frame, drawn from the seed clip's original frame.
+- **`krea2_photo_creator`** and **`krea2_photo_seed_injection`** (ai-chat 2026-12-11) are those two with the snofs LoRA
+  (`nsfw/snofs_krea_v1_6.safetensors`, `LoraLoaderModelOnly` 80, fixed at 0.5) between ultra_real (71, 0.5) and the
+  persona's LoRA (57). ai-chat sends only a photo reply to them: Krea 2 turbo alone drew every furious, gasping or sulking
+  face as one closed-lip smile, and with snofs each one reads. Frames, places, sheets and studio takes stay on the two above.
 - **Every Krea 2 picture runs on the main pool** (ai-chat 2026-11-01), so `models_manifest.json`
   also has the files `krea2_image_creator` loads: Krea 2 Turbo int8, its Qwen3-VL 4B text encoder and
   VAE from the public `Comfy-Org/Krea-2` repo, and the realism LoRA + each persona's Krea 2 LoRA from
